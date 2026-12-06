@@ -32,10 +32,56 @@ Windows 10/11 desktop app, C# / .NET 8, WPF with [WPF-UI](https://github.com/lep
 
 The UI is available in English (default) and French: pick the language in the main window.
 
-### Build
-1. Install the .NET 8 SDK: `winget install Microsoft.DotNet.SDK.8`
-2. Run `TillerApp\build.bat` (or `dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish`)
-3. Start `TillerApp\publish\Tiller.exe`
+## Download
+
+Get `Tiller-x.y.z-win-x64.exe` from the [Releases](https://github.com/Nova-Chervet/tiller-reborn/releases) page.
+It is a single, self-contained file: nothing to install, no .NET runtime needed. Plug in the Tiller and run it.
+
+The exe is not code-signed, so Windows SmartScreen may show a warning the first time:
+click **More info**, then **Run anyway**.
+
+## Build from source
+
+### Requirements
+- Windows 10 or 11 (the app uses WPF, so it only builds and runs on Windows)
+- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0): `winget install Microsoft.DotNet.SDK.8`
+- Git
+
+NuGet packages (WPF-UI, HidSharp) are restored automatically on the first build.
+
+### Quick build
+```
+git clone https://github.com/Nova-Chervet/tiller-reborn.git
+cd tiller-reborn\TillerApp
+build.bat
+```
+`build.bat` compiles the app into `TillerApp\publish\Tiller.exe` and starts it.
+This build is framework-dependent: it needs the .NET 8 Desktop Runtime, which the SDK already includes.
+
+### Self-contained build (same as the releases)
+```
+dotnet publish TillerApp\TillerApp.csproj -c Release -r win-x64 --self-contained true ^
+  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true ^
+  -p:EnableCompressionInSingleFile=true -o publish
+```
+The resulting `publish\Tiller.exe` runs on any 64-bit Windows 10/11 PC without .NET installed.
+
+### Developing
+Open `TillerApp/TillerApp.csproj` in Visual Studio 2022, JetBrains Rider or VS Code (C# Dev Kit) and run it (F5).
+Close any other program using the Tiller first (for example the Python tools): the app needs the HID device.
+
+## Continuous integration and releases
+
+A GitHub Actions workflow (`.github/workflows/build.yml`) builds the self-contained exe on Windows
+for every push and pull request. The exe is attached to each workflow run as a downloadable artifact.
+
+To publish a release, push a version tag:
+```
+git tag v1.1.0
+git push origin v1.1.0
+```
+The workflow builds the app with that version number and creates a GitHub Release
+with `Tiller-1.1.0-win-x64.exe` attached and auto-generated release notes.
 
 ## USB protocol
 
