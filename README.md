@@ -75,7 +75,7 @@ Close any other program using the Tiller first (for example the Python tools): t
 A GitHub Actions workflow (`.github/workflows/build.yml`) builds the self-contained exe on Windows
 for every push and pull request. The exe is attached to each workflow run as a downloadable artifact.
 
-To publish a release, push a version tag:
+To publish a release, push a version tag (`v1.1.0` or `1.1.0`):
 ```
 git tag v1.1.0
 git push origin v1.1.0
