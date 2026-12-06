@@ -1,0 +1,84 @@
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Globalization;
+
+namespace TillerApp
+{
+    /// <summary>
+    /// Tiny localisation helper (English default, French).
+    /// XAML: Text="{Binding [Key], Source={x:Static local:Loc.Instance}}" updates live on language change.
+    /// Code: Loc.T("Key") / Loc.F("Key", args).
+    /// </summary>
+    public sealed class Loc : INotifyPropertyChanged
+    {
+        public static Loc Instance { get; } = new Loc();
+        public static string Lang { get; private set; } = "en";
+        public static CultureInfo Culture { get; private set; } = new CultureInfo("en-GB");
+
+        public event PropertyChangedEventHandler PropertyChanged;
+
+        static readonly Dictionary<string, (string En, string Fr)> S = new Dictionary<string, (string, string)>
+        {
+            ["Start"] = ("Start", "Démarrer"),
+            ["Stop"] = ("Stop", "Arrêter"),
+            ["NoTimer"] = ("No timer running", "Aucun minuteur en cours"),
+            ["Searching"] = ("Looking for the Tiller…", "Recherche du Tiller…"),
+            ["Connected"] = ("Tiller connected", "Tiller connecté"),
+            ["Disconnected"] = ("Tiller not detected — plug it in", "Tiller non détecté — branche-le"),
+            ["Projects"] = ("Projects", "Projets"),
+            ["NewProject"] = ("New project", "Nouveau projet"),
+            ["NoProjects"] = ("No projects yet. Click + to create one.", "Aucun projet pour l'instant. Clique sur + pour en créer un."),
+            ["SelectProject"] = ("Select a project to see its time entries.", "Sélectionne un projet pour voir ses temps."),
+            ["RenameProject"] = ("Rename project", "Renommer le projet"),
+            ["DeleteProject"] = ("Delete project", "Supprimer le projet"),
+            ["NoEntries"] = ("No time on this project yet. Turn the Tiller and tap to start.",
+                             "Pas encore de temps sur ce projet. Tourne le Tiller et tape pour démarrer."),
+            ["DeleteEntry"] = ("Delete this entry", "Supprimer cette saisie"),
+            ["Cancel"] = ("Cancel", "Annuler"),
+            ["OK"] = ("OK", "OK"),
+            ["Create"] = ("Create", "Créer"),
+            ["Rename"] = ("Rename", "Renommer"),
+            ["Delete"] = ("Delete", "Supprimer"),
+            ["Language"] = ("Language", "Langue"),
+            ["NoEntriesShort"] = ("No entries", "Aucune saisie"),
+            ["TotalFmt"] = ("{0} in total · {1} entries", "{0} au total · {1} saisie(s)"),
+            ["RunningShort"] = ("running", "en cours"),
+            ["RunningFmt"] = ("Running · {0}", "En cours · {0}"),
+            ["NoSelectionTitle"] = ("No project selected", "Aucun projet sélectionné"),
+            ["NoSelectionMsg"] = ("Pick a project in the list first.", "Choisis d'abord un projet dans la liste."),
+            ["DeleteProjectTitle"] = ("Delete “{0}”?", "Supprimer « {0} » ?"),
+            ["DeleteProjectMsg"] = ("The project and its {0} entries will be permanently deleted.",
+                                    "Le projet et ses {0} saisie(s) seront effacés définitivement."),
+            ["DeleteEntryTitle"] = ("Delete this entry?", "Supprimer cette saisie ?"),
+            ["AlreadyRunning"] = ("Tiller is already running: look in the notification area, bottom right.",
+                                  "Tiller tourne déjà : regarde dans la zone de notification, en bas à droite."),
+            ["LoadError"] = ("The data file could not be read ({0}).\nA copy was kept here:\n{1}",
+                             "Le fichier de données n'a pas pu être lu ({0}).\nUne copie a été gardée ici :\n{1}"),
+            ["TrayOpen"] = ("Open", "Ouvrir"),
+            ["TrayStop"] = ("Stop timer", "Arrêter le minuteur"),
+            ["TrayQuit"] = ("Quit", "Quitter"),
+            ["TimerStarted"] = ("Timer started", "Minuteur lancé"),
+            ["StoppedFmt"] = ("Stopped — {0}", "Arrêté — {0}"),
+            ["NoProjectsDial"] = ("No projects", "Aucun projet"),
+            ["CreateInApp"] = ("Create a project in the app", "Crée un projet dans l'app"),
+            ["Timer"] = ("Timer", "Minuteur"),
+            ["DialRunningFmt"] = ("● Running  {0}", "● En cours  {0}"),
+            ["TapToStart"] = ("Tap to start", "Tape pour démarrer"),
+        };
+
+        public string this[string key] => T(key);
+
+        public static string T(string key) =>
+            S.TryGetValue(key, out var v) ? (Lang == "fr" ? v.Fr : v.En) : key;
+
+        public static string F(string key, params object[] args) =>
+            string.Format(Culture, T(key), args);
+
+        public static void SetLanguage(string lang)
+        {
+            Lang = lang == "fr" ? "fr" : "en";
+            Culture = new CultureInfo(Lang == "fr" ? "fr-CH" : "en-GB");
+            Instance.PropertyChanged?.Invoke(Instance, new PropertyChangedEventArgs("Item[]"));
+        }
+    }
+}
