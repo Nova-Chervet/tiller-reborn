@@ -15,6 +15,7 @@ namespace TillerApp
     /// </summary>
     public class GestureDetector
     {
+        public const int UnitsPerTurn = 640;  // measured: one full turn of the dial
         public int StepUnits = 64;          // rotation units per virtual detent (~36°)
         public double TapMaxMs = 350;       // a longer contact is not a tap
         public int TapRotTolerance = 16;    // rotation tolerated during a tap
@@ -73,6 +74,7 @@ namespace TillerApp
         public event Action<GestureKind> Gesture;
         public event Action<bool> ConnectionChanged;
 
+        readonly GestureDetector detector = new GestureDetector();
         volatile bool running = true;
         volatile bool ledOn;
         volatile bool ledDirty = true;
@@ -82,6 +84,12 @@ namespace TillerApp
         {
             thread = new Thread(Loop) { IsBackground = true, Name = "Tiller USB" };
             thread.Start();
+        }
+
+        /// <summary>Rotation sensitivity: number of virtual detents per full turn.</summary>
+        public void SetStepsPerTurn(int steps)
+        {
+            detector.StepUnits = Math.Max(1, (int)Math.Round((double)GestureDetector.UnitsPerTurn / steps));
         }
 
         public void SetLed(bool on)
@@ -101,7 +109,6 @@ namespace TillerApp
 
         void Loop()
         {
-            var detector = new GestureDetector();
             while (running)
             {
                 HidDevice dev = null;

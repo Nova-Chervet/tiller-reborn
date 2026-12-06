@@ -8,11 +8,24 @@ using System.Windows.Threading;
 
 namespace TillerApp
 {
+    /// <summary>One entry of the dial ring: a project, a menu entry or a setting.</summary>
+    public class DialItem
+    {
+        public string Id { get; set; }
+        public string Name { get; set; }
+        /// <summary>Text under the name; null = "Tap to start" (projects).</summary>
+        public string Hint { get; set; }
+        /// <summary>Drawn as an empty ring (used for the Settings entry).</summary>
+        public bool Hollow { get; set; }
+        /// <summary>Included in the "2 / 5" counter.</summary>
+        public bool Counted { get; set; } = true;
+    }
+
     /// <summary>Dial shown in the middle of the screen when the Tiller is turned.</summary>
     public class DialWindow : Window
     {
         const double S = 380;          // window size
-        const double DotRadius = 160;  // radius of the project ring
+        const double DotRadius = 160;  // radius of the ring
 
         static readonly Brush Bg = new SolidColorBrush(Color.FromArgb(235, 28, 28, 34));
         static readonly Brush Ring = new SolidColorBrush(Color.FromArgb(255, 60, 60, 70));
@@ -24,10 +37,12 @@ namespace TillerApp
 
         readonly Canvas canvas;
         readonly DispatcherTimer hideTimer;
-        IList<Project> projects;
+        IList<DialItem> items;
         int index;
+        bool showingSelection;
 
-        public bool IsSelecting { get; private set; }
+        /// <summary>Raised when the dial hides itself after a period without activity.</summary>
+        public event Action AutoHidden;
 
         public DialWindow()
         {
@@ -48,8 +63,9 @@ namespace TillerApp
             hideTimer.Tick += (s, e) =>
             {
                 hideTimer.Stop();
-                IsSelecting = false;
+                showingSelection = false;
                 Hide();
+                AutoHidden?.Invoke();
             };
         }
 
@@ -63,28 +79,64 @@ namespace TillerApp
             hideTimer.Start();
         }
 
-        public void ShowSelection(IList<Project> list, int i, string runningId, TimeSpan? elapsed)
+        public void HideNow()
         {
-            projects = list;
+            hideTimer.Stop();
+            showingSelection = false;
+            Hide();
+        }
+
+        // ------------------------------------------------------------ public views
+
+        public void ShowSelection(IList<DialItem> list, int i, string runningId, TimeSpan? elapsed, double seconds = 3)
+        {
+            items = list;
             index = i;
-            IsSelecting = true;
+            showingSelection = true;
             DrawSelection(runningId, elapsed);
-            ShowFor(3);
+            ShowFor(seconds);
         }
 
         public void UpdateLive(string runningId, TimeSpan? elapsed)
         {
-            if (IsSelecting && IsVisible && projects != null) DrawSelection(runningId, elapsed);
+            if (showingSelection && IsVisible && items != null) DrawSelection(runningId, elapsed);
+        }
+
+        /// <summary>Value editor: big value in the middle, gauge on the ring.</summary>
+        public void ShowValue(string title, string value, double fraction, string hint, double seconds = 10)
+        {
+            showingSelection = false;
+            DrawBase();
+
+            const int ticks = 30;
+            int filled = (int)Math.Round(Math.Clamp(fraction, 0, 1) * ticks);
+            for (int k = 0; k < ticks; k++)
+            {
+                double a = (-90 + 360.0 * k / ticks) * Math.PI / 180;
+                bool on = k < filled;
+                double d = on ? 10 : 6;
+                var dot = new Ellipse { Width = d, Height = d, Fill = on ? Accent : DotIdle };
+                Canvas.SetLeft(dot, S / 2 + DotRadius * Math.Cos(a) - d / 2);
+                Canvas.SetTop(dot, S / 2 + DotRadius * Math.Sin(a) - d / 2);
+                canvas.Children.Add(dot);
+            }
+
+            AddText(title, 15, Grey, S / 2 - 74, FontWeights.Normal);
+            AddText(value, 44, White, S / 2 - 46, FontWeights.SemiBold);
+            AddText(hint, 13, Accent, S / 2 + 26, FontWeights.Normal);
+            ShowFor(seconds);
         }
 
         public void ShowMessage(string title, string subtitle)
         {
-            IsSelecting = false;
+            showingSelection = false;
             DrawBase();
             AddText(title, 26, White, S / 2 - 40, FontWeights.SemiBold);
             AddText(subtitle, 16, Grey, S / 2 + 6, FontWeights.Normal);
             ShowFor(2.5);
         }
+
+        // ------------------------------------------------------------ drawing
 
         void DrawBase()
         {
@@ -98,42 +150,53 @@ namespace TillerApp
         void DrawSelection(string runningId, TimeSpan? elapsed)
         {
             DrawBase();
-            int n = projects.Count;
+            int n = items.Count;
             if (n == 0) return;
 
             for (int k = 0; k < n; k++)
             {
                 double a = (-90 + 360.0 * k / n) * Math.PI / 180;
+                var it = items[k];
                 bool sel = k == index;
-                bool run = projects[k].Id == runningId;
+                bool run = it.Id == runningId;
                 double d = sel ? 18 : 10;
                 var dot = new Ellipse
                 {
                     Width = d,
                     Height = d,
-                    Fill = run ? Green : (sel ? Accent : DotIdle),
-                    Stroke = sel ? White : null,
-                    StrokeThickness = sel ? 2 : 0
+                    Fill = it.Hollow ? (sel ? Accent : Brushes.Transparent) : (run ? Green : (sel ? Accent : DotIdle)),
+                    Stroke = sel ? White : (it.Hollow ? DotIdle : null),
+                    StrokeThickness = sel || it.Hollow ? 2 : 0
                 };
                 Canvas.SetLeft(dot, S / 2 + DotRadius * Math.Cos(a) - d / 2);
                 Canvas.SetTop(dot, S / 2 + DotRadius * Math.Sin(a) - d / 2);
                 canvas.Children.Add(dot);
             }
 
-            var cur = projects[index];
+            var cur = items[index];
             if (n > 1)
             {
-                AddText(projects[(index - 1 + n) % n].Name, 13, Grey, S / 2 - 78, FontWeights.Normal);
-                AddText(projects[(index + 1) % n].Name, 13, Grey, S / 2 + 62, FontWeights.Normal);
+                AddText(items[(index - 1 + n) % n].Name, 13, Grey, S / 2 - 78, FontWeights.Normal);
+                AddText(items[(index + 1) % n].Name, 13, Grey, S / 2 + 62, FontWeights.Normal);
             }
             AddText(cur.Name, 28, White, S / 2 - 46, FontWeights.SemiBold);
 
             if (cur.Id == runningId && elapsed.HasValue)
                 AddText(Loc.F("DialRunningFmt", Fmt.Clock(elapsed.Value)), 15, Green, S / 2 + 2, FontWeights.Normal);
             else
-                AddText(Loc.T("TapToStart"), 15, Accent, S / 2 + 2, FontWeights.Normal);
+                AddText(cur.Hint ?? Loc.T("TapToStart"), 15, Accent, S / 2 + 2, FontWeights.Normal);
 
-            AddText($"{index + 1} / {n}", 12, Grey, S / 2 + 26, FontWeights.Normal);
+            if (cur.Counted)
+            {
+                int total = 0, pos = 0;
+                for (int k = 0; k < n; k++)
+                {
+                    if (!items[k].Counted) continue;
+                    total++;
+                    if (k == index) pos = total;
+                }
+                AddText($"{pos} / {total}", 12, Grey, S / 2 + 26, FontWeights.Normal);
+            }
         }
 
         void AddText(string text, double size, Brush brush, double top, FontWeight weight)

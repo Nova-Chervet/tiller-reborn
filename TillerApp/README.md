@@ -11,6 +11,11 @@
 - **Tap** with the dial open: starts the selected project (or stops it if it is already running).
 - **Tap** without the dial: stops the running timer and shows the elapsed time,
   or restarts the last project if nothing is running.
+- The last entry of the dial, **⚙ Settings**, opens a settings menu driven entirely by the Tiller:
+  turn to pick a setting, tap, turn to adjust the value, tap to save.
+  - **Rotation**: sensitivity, as entries per full turn (4–20, default 10)
+  - **Minimum time**: entries shorter than this are not saved (0–60 s, default 5 s, 0 = off)
+  - **Open app** and **Close**
 - The LED is on while a timer is running.
 - Minimising or closing the window sends it to the notification area;
   to quit: right-click the icon > Quit.
@@ -19,8 +24,10 @@
 ## Data
 `%APPDATA%\TillerNova\data.json` (plain JSON, back it up if needed).
 
-## Tuning (`TillerDevice.cs`, class `GestureDetector`)
-- `StepUnits = 64`: rotation per virtual detent (≈ 640 units per turn)
+## Settings
+Rotation sensitivity and minimum time are set from the Tiller (dial > ⚙ Settings)
+and stored with the data. Other constants, in `TillerDevice.cs` (class `GestureDetector`):
+- `UnitsPerTurn = 640`: rotation units reported for one full turn (measured)
 - `TapMaxMs = 350`: longest contact still counted as a tap
 - `TapRotTolerance = 16`: rotation tolerated during a tap
 

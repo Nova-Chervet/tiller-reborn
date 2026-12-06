@@ -21,12 +21,25 @@ namespace TillerApp
         public DateTime? End { get; set; }
     }
 
+    /// <summary>Settings adjustable from the Tiller itself (dial > Settings).</summary>
+    public class AppSettings
+    {
+        public const int MinStepsPerTurn = 4, MaxStepsPerTurn = 20;
+        public const int MaxMinEntrySeconds = 60;
+
+        /// <summary>Rotation sensitivity: how many dial entries one full turn goes through.</summary>
+        public int StepsPerTurn { get; set; } = 10;
+        /// <summary>Entries shorter than this are discarded when the timer stops (0 = keep all).</summary>
+        public int MinEntrySeconds { get; set; } = 5;
+    }
+
     public class StoreData
     {
         public List<Project> Projects { get; set; } = new List<Project>();
         public List<TimeEntry> Entries { get; set; } = new List<TimeEntry>();
         public string LastProjectId { get; set; }
         public string Language { get; set; } = "en";
+        public AppSettings Settings { get; set; } = new AppSettings();
     }
 
     /// <summary>Local data, stored as JSON in %APPDATA%\TillerNova\data.json</summary>
@@ -58,6 +71,10 @@ namespace TillerApp
             if (s.Data == null) s.Data = new StoreData();
             if (s.Data.Projects == null) s.Data.Projects = new List<Project>();
             if (s.Data.Entries == null) s.Data.Entries = new List<TimeEntry>();
+            if (s.Data.Settings == null) s.Data.Settings = new AppSettings();
+            var st = s.Data.Settings;
+            st.StepsPerTurn = Math.Clamp(st.StepsPerTurn, AppSettings.MinStepsPerTurn, AppSettings.MaxStepsPerTurn);
+            st.MinEntrySeconds = Math.Clamp(st.MinEntrySeconds, 0, AppSettings.MaxMinEntrySeconds);
             return s;
         }
 
@@ -119,11 +136,20 @@ namespace TillerApp
             return e;
         }
 
-        public TimeEntry Stop()
+        public TimeEntry Stop() => Stop(out _);
+
+        /// <summary>Stops the running entry. If it lasted less than Settings.MinEntrySeconds it is deleted and discarded = true.</summary>
+        public TimeEntry Stop(out bool discarded)
         {
+            discarded = false;
             var r = Running;
             if (r == null) return null;
             r.End = DateTime.Now;
+            if ((r.End.Value - r.Start).TotalSeconds < Data.Settings.MinEntrySeconds)
+            {
+                Data.Entries.Remove(r);
+                discarded = true;
+            }
             Save();
             return r;
         }

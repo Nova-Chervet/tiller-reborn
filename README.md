@@ -26,6 +26,8 @@ Windows 10/11 desktop app, C# / .NET 8, WPF with [WPF-UI](https://github.com/lep
 - **Turn the Tiller**: an on-screen dial opens to pick a project (about 10 projects per full turn).
 - **Tap**: starts the timer on the selected project and lights the LED.
   Tap again to stop: the elapsed time is shown on screen.
+- **⚙ Settings** in the dial: adjust rotation sensitivity and the minimum entry length
+  (shorter entries are discarded) with the Tiller itself, or open the app window.
 - Lives in the notification area; reconnects automatically when the Tiller is unplugged;
   a running timer survives an app restart.
 - Data is stored locally in `%APPDATA%\TillerNova\data.json`.
