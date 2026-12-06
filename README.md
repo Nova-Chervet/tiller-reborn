@@ -8,9 +8,14 @@ a project and tap it to start or stop a timer. The product has been discontinued
 companion app can no longer be downloaded, which left the hardware unusable.
 This project brings it back to life.
 
-> Built by Nova Chervet with the help of **Claude** (Anthropic's AI assistant), which did the
-> protocol analysis and wrote the app and the tools alongside her, from the first USB capture
-> to the final UI.
+> A project by **Nova Chervet**, built with the help of **Claude** (Anthropic's AI assistant).
+>
+> Nova led the project: she decided to revive the device, ran every hands-on session with the
+> hardware (captures, turns, taps, watching the LED through the command sweeps, noticing the
+> disconnect/reconnect sequence on plug-in), defined what the app should do, chose the stack, the modern
+> UI and the bilingual interface, and tested every build on the real Tiller.
+> Claude decoded the captures, wrote the reverse-engineering tools and the app code,
+> and iterated on them from her feedback.
 
 ## The app (`TillerApp/`)
 
@@ -81,7 +86,8 @@ Python 3, `pip install hidapi` (the comments and prompts are in French).
 ## Credits
 
 - [DJRHails/rudder](https://github.com/DJRHails/rudder), for the first notes on the VID/PID and descriptors.
-- Claude by Anthropic, AI pair-programmer for the reverse engineering and the app.
+- Nova Chervet: project lead, hardware testing, product and UX decisions.
+- Claude by Anthropic: AI pair-programmer (capture analysis, tools and app code).
 - Tiller hardware by Joan, Melbourne. This project is not affiliated with them.
 
 ## License
