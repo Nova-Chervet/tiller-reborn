@@ -183,9 +183,14 @@
                     </Grid.RowDefinitions>
 
                     <DockPanel Grid.Row="0" Margin="2,0,0,18">
-                        <ui:Button DockPanel.Dock="Right" Appearance="Primary" Icon="{ui:SymbolIcon Add24}"
-                                   Content="{Binding [NewProject], Source={x:Static local:Loc.Instance}}"
-                                   Padding="14,8" Click="New_Click"/>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <ui:Button Icon="{ui:SymbolIcon FolderAdd24}" Margin="0,0,8,0"
+                                       Content="{Binding [NewFolder], Source={x:Static local:Loc.Instance}}"
+                                       Padding="14,8" Click="NewFolder_Click"/>
+                            <ui:Button Appearance="Primary" Icon="{ui:SymbolIcon Add24}"
+                                       Content="{Binding [NewProject], Source={x:Static local:Loc.Instance}}"
+                                       Padding="14,8" Click="New_Click"/>
+                        </StackPanel>
                         <TextBlock Text="{Binding [Projects], Source={x:Static local:Loc.Instance}}"
                                    Style="{StaticResource PageTitle}"/>
                     </DockPanel>
@@ -206,7 +211,7 @@
                                          ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                                     <ListBox.ItemTemplate>
                                         <DataTemplate>
-                                            <Grid Margin="2,6">
+                                            <Grid Margin="{Binding Indent}">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="16"/>
                                                     <ColumnDefinition Width="*"/>
@@ -214,8 +219,13 @@
                                                 </Grid.ColumnDefinitions>
                                                 <Border Width="4" Height="26" CornerRadius="2" Background="{Binding Brush}"
                                                         HorizontalAlignment="Left"/>
-                                                <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="14"
-                                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                <DockPanel Grid.Column="1" VerticalAlignment="Center">
+                                                    <ui:SymbolIcon DockPanel.Dock="Left" Symbol="Folder24" FontSize="16"
+                                                                   Margin="0,0,7,0" VerticalAlignment="Center"
+                                                                   Visibility="{Binding FolderVisibility}"/>
+                                                    <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="{Binding Weight}"
+                                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                </DockPanel>
                                                 <TextBlock Grid.Column="2" Text="{Binding TotalText}" Opacity="0.6"
                                                            Margin="8,0,0,0" VerticalAlignment="Center"/>
                                             </Grid>
@@ -266,8 +276,16 @@
                                                         <ColumnDefinition Width="40"/>
                                                     </Grid.ColumnDefinitions>
                                                     <TextBlock Grid.Column="0" Text="{Binding Date}" VerticalAlignment="Center"/>
-                                                    <TextBlock Grid.Column="1" Text="{Binding RangeText}" Opacity="0.6"
-                                                               VerticalAlignment="Center"/>
+                                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Ellipse Width="8" Height="8" Fill="{Binding ProjectBrush}"
+                                                                 VerticalAlignment="Center" Margin="0,0,7,0"
+                                                                 Visibility="{Binding ProjectVisibility}"/>
+                                                        <TextBlock Text="{Binding ProjectName}" Margin="0,0,14,0"
+                                                                   VerticalAlignment="Center"
+                                                                   Visibility="{Binding ProjectVisibility}"/>
+                                                        <TextBlock Text="{Binding RangeText}" Opacity="0.6"
+                                                                   VerticalAlignment="Center"/>
+                                                    </StackPanel>
                                                     <TextBlock Grid.Column="2" Text="{Binding DurationText}" FontWeight="SemiBold"
                                                                VerticalAlignment="Center" Margin="12,0"/>
                                                     <ui:Button Grid.Column="3" Icon="{ui:SymbolIcon Delete20}" Appearance="Transparent"
@@ -289,6 +307,12 @@
                     <StackPanel Margin="0,0,8,0">
                         <DockPanel Margin="2,0,0,18">
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <StackPanel x:Name="GroupButtons" Orientation="Horizontal" Margin="0,0,18,0">
+                                    <ui:Button x:Name="GroupByProject" Tag="projects" Margin="0,0,6,0" Click="Group_Click"
+                                               Content="{Binding [GroupProjects], Source={x:Static local:Loc.Instance}}"/>
+                                    <ui:Button x:Name="GroupByFolder" Tag="folders" Click="Group_Click"
+                                               Content="{Binding [GroupFolders], Source={x:Static local:Loc.Instance}}"/>
+                                </StackPanel>
                                 <ui:Button x:Name="Period7" Tag="7" Margin="0,0,6,0" Click="Period_Click"
                                            Content="{Binding [Period7], Source={x:Static local:Loc.Instance}}"/>
                                 <ui:Button x:Name="Period30" Tag="30" Margin="0,0,6,0" Click="Period_Click"
@@ -451,6 +475,11 @@
                     <TextBlock x:Name="DialogTitle" FontSize="20" FontWeight="SemiBold"/>
                     <TextBlock x:Name="DialogMessage" TextWrapping="Wrap" Opacity="0.8" Margin="0,8,0,0"/>
                     <ui:TextBox x:Name="DialogInput" Margin="0,16,0,0"/>
+                    <StackPanel x:Name="DialogParentPanel" Margin="0,18,0,0">
+                        <TextBlock Text="{Binding [ParentFolder], Source={x:Static local:Loc.Instance}}"
+                                   Style="{StaticResource Caption}" Margin="0,0,0,8"/>
+                        <ComboBox x:Name="DialogParent" HorizontalAlignment="Stretch"/>
+                    </StackPanel>
                     <StackPanel x:Name="DialogColorsPanel" Margin="0,18,0,0">
                         <TextBlock Text="{Binding [Color], Source={x:Static local:Loc.Instance}}"
                                    Style="{StaticResource Caption}" Margin="0,0,0,8"/>

@@ -136,6 +136,23 @@ namespace TillerApp
             ["UpdBalloonText"] = ("Click here to update.", "Clique ici pour mettre à jour."),
             ["TrayUpdateFmt"] = ("Update to {0}", "Mettre à jour vers {0}"),
             ["TapToOpenApp"] = ("Tap to open the app", "Tape pour ouvrir l'app"),
+            // folders
+            ["NewFolder"] = ("New folder", "Nouveau dossier"),
+            ["EditFolder"] = ("Edit folder", "Modifier le dossier"),
+            ["ParentFolder"] = ("Folder", "Dossier"),
+            ["NoFolder"] = ("No folder", "Aucun dossier"),
+            ["DeleteFolderMsg"] = ("The folder will be deleted. Its {0} project(s) move out of it and keep all their time.",
+                                   "Le dossier sera supprimé. Ses {0} projet(s) en sortent et gardent tout leur temps."),
+            ["FolderHintFmt"] = ("{0} projects · tap to open", "{0} projet(s) · tape pour ouvrir"),
+            ["Back"] = ("Back", "Retour"),
+            ["TapToGoBack"] = ("Tap to go back", "Tape pour revenir"),
+            ["EmptyFolder"] = ("Empty folder — add projects in the app", "Dossier vide — ajoute des projets dans l'app"),
+            ["FolderTotalFmt"] = ("{0} in total · {1} project(s) · {2} entries", "{0} au total · {1} projet(s) · {2} saisie(s)"),
+            ["FolderCountFmt"] = ("{0} project(s)", "{0} projet(s)"),
+            ["NoEntriesFolder"] = ("No time in this folder yet. Its total is the sum of its projects.",
+                                   "Pas encore de temps dans ce dossier. Son total est la somme de ses projets."),
+            ["GroupProjects"] = ("Projects", "Projets"),
+            ["GroupFolders"] = ("Folders", "Dossiers"),
         };
 
         public string this[string key] => T(key);

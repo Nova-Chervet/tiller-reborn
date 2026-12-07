@@ -22,6 +22,8 @@ namespace TillerApp
         public Brush Brush { get; set; }
         /// <summary>Included in the "2 / 5" counter.</summary>
         public bool Counted { get; set; } = true;
+        /// <summary>A folder of projects: drawn as a ring in its colour, a tap opens it.</summary>
+        public bool Folder { get; set; }
     }
 
     /// <summary>Dial shown in the middle of the screen when the Tiller is turned.</summary>
@@ -42,6 +44,8 @@ namespace TillerApp
         IList<DialItem> items;
         int index;
         bool showingSelection;
+        /// <summary>Shown at the top of the ring (name of the open folder), or null.</summary>
+        string title;
 
         // Selection "slice": a wedge from the centre to the edge, in the colour of the selected item,
         // that turns to the selected item when the Tiller is turned
@@ -97,10 +101,12 @@ namespace TillerApp
 
         // ------------------------------------------------------------ public views
 
-        public void ShowSelection(IList<DialItem> list, int i, string runningId, TimeSpan? elapsed, double seconds = 3)
+        public void ShowSelection(IList<DialItem> list, int i, string runningId, TimeSpan? elapsed,
+                                  double seconds = 3, string ringTitle = null)
         {
             items = list;
             index = i;
+            title = ringTitle;
             showingSelection = true;
             DrawSelection(runningId, elapsed);
             ShowFor(seconds);
@@ -170,22 +176,30 @@ namespace TillerApp
                 var it = items[k];
                 bool sel = k == index;
                 bool run = it.Id == runningId;
-                double d = sel ? 18 : 10;
-                var dot = new Ellipse
+                double d = sel ? 18 : (it.Folder ? 12 : 10);
+                var dot = new Ellipse { Width = d, Height = d };
+                if (it.Folder)
                 {
-                    Width = d,
-                    Height = d,
-                    Fill = it.Hollow ? (sel ? Accent : Brushes.Transparent) : (it.Brush ?? (sel ? Accent : DotIdle)),
+                    // folder: ring in its colour, filled when selected; green ring if one of its projects runs
+                    dot.Fill = sel ? (it.Brush ?? Accent) : Brushes.Transparent;
+                    dot.Stroke = run ? Green : (sel ? White : (it.Brush ?? DotIdle));
+                    dot.StrokeThickness = run ? 3 : (sel ? 2 : 3);
+                }
+                else
+                {
+                    dot.Fill = it.Hollow ? (sel ? Accent : Brushes.Transparent) : (it.Brush ?? (sel ? Accent : DotIdle));
                     // running project: green ring around its colour
-                    Stroke = run ? Green : (sel ? White : (it.Hollow ? DotIdle : null)),
-                    StrokeThickness = run ? 3 : (sel || it.Hollow ? 2 : 0)
-                };
+                    dot.Stroke = run ? Green : (sel ? White : (it.Hollow ? DotIdle : null));
+                    dot.StrokeThickness = run ? 3 : (sel || it.Hollow ? 2 : 0);
+                }
                 Canvas.SetLeft(dot, S / 2 + DotRadius * Math.Cos(a) - d / 2);
                 Canvas.SetTop(dot, S / 2 + DotRadius * Math.Sin(a) - d / 2);
                 canvas.Children.Add(dot);
             }
 
             var cur = items[index];
+            if (!string.IsNullOrEmpty(title))
+                AddText(title.ToUpper(Loc.Culture), 12, Grey, S / 2 - 106, FontWeights.SemiBold);
             if (n > 1)
             {
                 AddText(items[(index - 1 + n) % n].Name, 13, Grey, S / 2 - 78, FontWeights.Normal);

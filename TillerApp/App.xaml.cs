@@ -36,6 +36,8 @@ namespace TillerApp
         DialMode mode = DialMode.Closed;
         List<DialItem> dialItems = new List<DialItem>();
         int selIndex;
+        /// <summary>Folder whose projects are shown on the ring (null = top level).</summary>
+        string dialFolderId;
         string editKey;
         int editValue;
 
@@ -44,6 +46,7 @@ namespace TillerApp
         const string MinEntryId = "__set_minentry__";
         const string OpenAppId = "__open_app__";
         const string CloseId = "__close__";
+        const string BackId = "__back__";
 
         protected override void OnStartup(StartupEventArgs e)
         {
@@ -155,7 +158,7 @@ namespace TillerApp
         public void StartTimer(string projectId)
         {
             var p = Store.Find(projectId);
-            if (p == null) return;
+            if (p == null || p.IsFolder) return;
             if (Store.Running != null) Store.Stop();
             Store.Start(p.Id);
             device.SetLed(true);
@@ -197,17 +200,57 @@ namespace TillerApp
 
         // ------------------------------------------------------------ Tiller dial
 
-        List<DialItem> ProjectItems()
+        /// <summary>Top level of the ring: projects and folders, then Settings.</summary>
+        List<DialItem> RootItems()
         {
             var items = new List<DialItem>();
-            foreach (var p in Store.Data.Projects)
-                items.Add(new DialItem { Id = p.Id, Name = p.Name, Brush = Ui.BrushOf(p.Color) });
+            foreach (var p in Store.TopLevel)
+                items.Add(p.IsFolder
+                    ? new DialItem
+                    {
+                        Id = p.Id, Name = p.Name, Brush = Ui.BrushOf(p.Color), Folder = true,
+                        Hint = Loc.F("FolderHintFmt", Store.ChildrenOf(p.Id).Count)
+                    }
+                    : new DialItem { Id = p.Id, Name = p.Name, Brush = Ui.BrushOf(p.Color) });
             items.Add(new DialItem
             {
                 Id = SettingsId, Name = "⚙  " + Loc.T("Settings"),
                 Hint = Loc.T("TapToOpen"), Hollow = true, Counted = false
             });
             return items;
+        }
+
+        /// <summary>Inside a folder: its projects, then Back.</summary>
+        List<DialItem> FolderItems(string folderId)
+        {
+            var items = new List<DialItem>();
+            foreach (var p in Store.ChildrenOf(folderId))
+                items.Add(new DialItem { Id = p.Id, Name = p.Name, Brush = Ui.BrushOf(p.Color) });
+            items.Add(new DialItem
+            {
+                Id = BackId, Name = "↩  " + Loc.T("Back"),
+                Hint = Loc.T("TapToGoBack"), Hollow = true, Counted = false
+            });
+            return items;
+        }
+
+        /// <summary>Shows the project ring of a folder (null = top level), on the item selectId if present.</summary>
+        void OpenRing(string folderId, string selectId)
+        {
+            dialFolderId = folderId;
+            dialItems = folderId == null ? RootItems() : FolderItems(folderId);
+            selIndex = Math.Max(0, dialItems.FindIndex(i => i.Id == selectId));
+            mode = DialMode.Projects;
+            ShowRing();
+        }
+
+        /// <summary>Item to mark as running on the ring: at the top level, the folder of the running project.</summary>
+        string DialRunningId()
+        {
+            var r = Store.Running;
+            if (r == null) return null;
+            if (dialFolderId != null) return r.ProjectId;
+            return Store.Find(r.ProjectId)?.ParentId ?? r.ProjectId;
         }
 
         List<DialItem> SettingsItems() => new List<DialItem>
@@ -236,8 +279,9 @@ namespace TillerApp
         void ShowRing(double seconds = 3)
         {
             var r = Store.Running;
-            dial.ShowSelection(dialItems, selIndex, r?.ProjectId,
-                r != null ? DateTime.Now - r.Start : (TimeSpan?)null, seconds);
+            string title = mode == DialMode.Projects ? Store.Find(dialFolderId)?.Name : null;
+            dial.ShowSelection(dialItems, selIndex, DialRunningId(),
+                r != null ? DateTime.Now - r.Start : (TimeSpan?)null, seconds, title);
         }
 
         void ShowEditor()
@@ -260,13 +304,12 @@ namespace TillerApp
                 switch (mode)
                 {
                     case DialMode.Closed:
-                        // the first step opens the ring on the current project
-                        dialItems = ProjectItems();
-                        var current = running?.ProjectId ?? Store.Data.LastProjectId;
-                        selIndex = Math.Max(0, dialItems.FindIndex(p => p.Id == current));
-                        mode = DialMode.Projects;
-                        ShowRing();
+                    {
+                        // the first step opens the ring on the current project, inside its folder if it has one
+                        var current = Store.Find(running?.ProjectId ?? Store.Data.LastProjectId);
+                        OpenRing(current?.ParentId, current?.Id);
                         break;
+                    }
                     case DialMode.Projects:
                     case DialMode.SettingsMenu:
                         selIndex = ((selIndex + dir) % dialItems.Count + dialItems.Count) % dialItems.Count;
@@ -288,10 +331,27 @@ namespace TillerApp
                     var item = dialItems[Math.Clamp(selIndex, 0, dialItems.Count - 1)];
                     if (item.Id == SettingsId)
                     {
+                        dialFolderId = null;
                         dialItems = SettingsItems();
                         selIndex = 0;
                         mode = DialMode.SettingsMenu;
                         ShowRing(8);
+                    }
+                    else if (item.Id == BackId)
+                    {
+                        OpenRing(null, dialFolderId); // back to the top level, on the folder we came from
+                    }
+                    else if (item.Folder)
+                    {
+                        var children = Store.ChildrenOf(item.Id);
+                        if (children.Count == 0)
+                            DialMessage(item.Name, Loc.T("EmptyFolder"));
+                        else
+                        {
+                            // open on the running / last project if it is in this folder
+                            var current = Store.Find(running?.ProjectId ?? Store.Data.LastProjectId);
+                            OpenRing(item.Id, current?.ParentId == item.Id ? current.Id : children[0].Id);
+                        }
                     }
                     else if (running != null && running.ProjectId == item.Id) StopTimer();
                     else StartTimer(item.Id);
@@ -342,8 +402,13 @@ namespace TillerApp
                 }
                 default: // dial closed
                     if (running != null) StopTimer();
-                    else if (Store.Data.Projects.Count == 0) DialMessage(Loc.T("NoProjectsDial"), Loc.T("CreateInApp"));
-                    else StartTimer((Store.Find(Store.Data.LastProjectId) ?? Store.Data.Projects[0]).Id);
+                    else
+                    {
+                        var last = Store.Find(Store.Data.LastProjectId);
+                        if (last == null || last.IsFolder) last = Store.Trackable.FirstOrDefault();
+                        if (last == null) DialMessage(Loc.T("NoProjectsDial"), Loc.T("CreateInApp"));
+                        else StartTimer(last.Id);
+                    }
                     break;
             }
         }
@@ -353,7 +418,7 @@ namespace TillerApp
             main.UpdateTimer();
             UpdateTray();
             var r = Store.Running;
-            dial.UpdateLive(r?.ProjectId, r != null ? DateTime.Now - r.Start : (TimeSpan?)null);
+            dial.UpdateLive(DialRunningId(), r != null ? DateTime.Now - r.Start : (TimeSpan?)null);
         }
 
         void UpdateTray()
@@ -362,7 +427,7 @@ namespace TillerApp
             tray.Icon = r != null ? iconRunning : iconIdle;
             stopItem.Enabled = r != null;
             string text = "Tiller Reborn";
-            if (r != null) text = $"▶ {Store.Find(r.ProjectId)?.Name} {Fmt.Clock(DateTime.Now - r.Start)}";
+            if (r != null) text = $"▶ {Store.FullName(Store.Find(r.ProjectId))} {Fmt.Clock(DateTime.Now - r.Start)}";
             tray.Text = text.Length > 63 ? text.Substring(0, 63) : text;
         }
 

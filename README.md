@@ -27,15 +27,18 @@ Windows 10/11 desktop app, C# / .NET 10, WPF with [WPF-UI](https://github.com/le
 - **Timer**: a big clock that takes the colour of the running project, one-click buttons to start any
   project, and today's entries.
 - **Projects**: create, rename, delete, pick a colour; every time entry and the total per project.
+- **Folders**: group projects (e.g. a company and its products). Each project keeps its own time;
+  the folder shows their sum. Statistics can be grouped by project or by folder.
 - **Statistics**: today / this week / this month / daily average / top project, time per project,
   time per day of the week (do you really work more on Thursdays?), and a day-by-day or month-by-month
-  history, over 7 days, 30 days, 12 months or all time. Charts are coloured by project.
+  history, over 7 days, 30 days, 12 months or all time. Charts are coloured by project (or folder).
 - **Settings**: language (English / French), Tiller sensitivity, minimum entry length, start with Windows.
 - **Updates**: the app checks GitHub for a new release at startup and every 6 hours, shows a notification,
   and updates itself in one click (download, SHA-256 check, restart; a running timer keeps running).
   Automatic checks can be turned off in Settings.
 - **Turn the Tiller**: an on-screen dial opens to pick a project. **Tap** to start, tap again to stop;
-  the LED is on while a timer runs.
+  the LED is on while a timer runs. A folder shows as a ring: tap it to open its projects, and
+  **↩ Back** returns to the top level. The dial opens straight inside the folder of the current project.
 - **⚙ Settings** in the dial: adjust rotation sensitivity and the minimum entry length
   (shorter entries are discarded) with the Tiller itself, or open the app window.
 - Lives in the notification area; reconnects automatically when the Tiller is unplugged;

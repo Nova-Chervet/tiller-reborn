@@ -21,6 +21,10 @@ namespace TillerApp
         public string Name { get; set; }
         public string TotalText { get; set; }
         public Brush Brush { get; set; }
+        /// <summary>Projects inside a folder are indented.</summary>
+        public Thickness Indent { get; set; }
+        public Visibility FolderVisibility { get; set; }
+        public FontWeight Weight { get; set; }
     }
 
     public class EntryRow
@@ -30,6 +34,10 @@ namespace TillerApp
         public string RangeText { get; set; }
         public string DurationText { get; set; }
         public Visibility DeleteVisibility { get; set; }
+        /// <summary>Project of the entry, shown when a folder is selected.</summary>
+        public string ProjectName { get; set; }
+        public Brush ProjectBrush { get; set; }
+        public Visibility ProjectVisibility { get; set; }
     }
 
     public class ChipRow
@@ -82,6 +90,11 @@ namespace TillerApp
         int periodDays = 7;
         TaskCompletionSource<string> dialogTcs;
         string dialogColor;
+        string dialogParent;
+        /// <summary>Statistics grouped by folder instead of by project.</summary>
+        bool statsByFolder;
+        /// <summary>Project to select in the list at the next refresh (e.g. just created).</summary>
+        string pendingSelect;
 
         public MainWindow(App app)
         {
@@ -98,6 +111,7 @@ namespace TillerApp
             SetConnected(false);
             RefreshSettings();
             UpdatePeriodButtons();
+            UpdateGroupButtons();
 
             // Minimise = go to the notification area
             StateChanged += (s, e) =>
@@ -162,13 +176,17 @@ namespace TillerApp
         void RefreshProjects()
         {
             refreshing = true;
-            var selected = SelectedProjectId ?? app.Store.Data.LastProjectId;
-            var rows = app.Store.Data.Projects.Select(p => new ProjectRow
+            var selected = pendingSelect ?? SelectedProjectId ?? app.Store.Data.LastProjectId;
+            pendingSelect = null;
+            var rows = app.Store.Ordered().Select(p => new ProjectRow
             {
                 Id = p.Id,
                 Name = p.Name,
                 TotalText = Fmt.Short(app.Store.TotalFor(p.Id)),
-                Brush = Ui.BrushOf(p.Color)
+                Brush = Ui.BrushOf(p.Color),
+                Indent = new Thickness(p.ParentId != null ? 20 : 2, 6, 2, 6),
+                FolderVisibility = p.IsFolder ? Visibility.Visible : Visibility.Collapsed,
+                Weight = p.IsFolder ? FontWeights.SemiBold : FontWeights.Normal
             }).ToList();
             ProjectsList.ItemsSource = rows;
             ProjectsList.SelectedItem = rows.FirstOrDefault(r => r.Id == selected);
@@ -189,15 +207,28 @@ namespace TillerApp
             ProjectPanel.Visibility = Visibility.Visible;
             EmptyHint.Visibility = Visibility.Collapsed;
 
+            bool folder = p.IsFolder;
             var entries = app.Store.EntriesFor(p.Id);
             ProjectTitle.Text = p.Name;
             ProjectColorDot.Fill = Ui.BrushOf(p.Color);
-            ProjectTotal.Text = entries.Count == 0
-                ? Loc.T("NoEntriesShort")
-                : Loc.F("TotalFmt", Fmt.Long(app.Store.TotalFor(p.Id)), entries.Count);
+            if (folder)
+            {
+                int children = app.Store.ChildrenOf(p.Id).Count;
+                ProjectTotal.Text = entries.Count == 0
+                    ? Loc.F("FolderCountFmt", children)
+                    : Loc.F("FolderTotalFmt", Fmt.Long(app.Store.TotalFor(p.Id)), children, entries.Count);
+            }
+            else
+                ProjectTotal.Text = entries.Count == 0
+                    ? Loc.T("NoEntriesShort")
+                    : Loc.F("TotalFmt", Fmt.Long(app.Store.TotalFor(p.Id)), entries.Count);
+            NoEntriesText.Text = Loc.T(folder ? "NoEntriesFolder" : "NoEntries");
             NoEntriesText.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             EntriesList.ItemsSource = entries.Select(e => new EntryRow
             {
+                ProjectName = folder ? app.Store.Find(e.ProjectId)?.Name : null,
+                ProjectBrush = folder ? Ui.BrushOf(app.Store.Find(e.ProjectId)?.Color) : null,
+                ProjectVisibility = folder ? Visibility.Visible : Visibility.Collapsed,
                 Id = e.Id,
                 Date = e.Start.ToString("ddd dd MMM yyyy", Loc.Culture),
                 RangeText = e.Start.ToString("HH:mm") + "  →  " + (e.End.HasValue ? e.End.Value.ToString("HH:mm") : Loc.T("RunningShort")),
@@ -209,11 +240,11 @@ namespace TillerApp
         void RefreshHome()
         {
             var running = app.Store.Running;
-            var projects = app.Store.Data.Projects;
+            var projects = app.Store.Trackable;
             QuickStartList.ItemsSource = projects.Select(p => new ChipRow
             {
                 Id = p.Id,
-                Name = p.Name,
+                Name = app.Store.FullName(p),
                 Brush = Ui.BrushOf(p.Color),
                 Appearance = running != null && running.ProjectId == p.Id
                     ? UiControls.ControlAppearance.Primary
@@ -230,7 +261,7 @@ namespace TillerApp
                     var p = app.Store.Find(e.ProjectId);
                     return new TodayRow
                     {
-                        Name = p?.Name ?? "?",
+                        Name = app.Store.FullName(p) ?? "?",
                         Brush = Ui.BrushOf(p?.Color),
                         RangeText = e.Start.ToString("HH:mm") + "  →  " + (e.End.HasValue ? e.End.Value.ToString("HH:mm") : Loc.T("RunningShort")),
                         DurationText = Fmt.Long((e.End ?? DateTime.Now) - e.Start)
@@ -264,7 +295,7 @@ namespace TillerApp
                 var p = app.Store.Find(r.ProjectId);
                 TimerClock.Text = Fmt.Clock(now - r.Start);
                 TimerClock.Opacity = 1;
-                TimerText.Text = Loc.F("RunningFmt", p?.Name);
+                TimerText.Text = Loc.F("RunningFmt", app.Store.FullName(p));
                 StartStopButton.Content = Loc.T("Stop");
                 StartStopButton.Appearance = UiControls.ControlAppearance.Danger;
                 StartStopButton.Icon = new UiControls.SymbolIcon { Symbol = UiControls.SymbolRegular.Stop24 };
@@ -284,6 +315,19 @@ namespace TillerApp
                     : UiControls.ControlAppearance.Secondary;
         }
 
+        void UpdateGroupButtons()
+        {
+            GroupByProject.Appearance = statsByFolder ? UiControls.ControlAppearance.Secondary : UiControls.ControlAppearance.Primary;
+            GroupByFolder.Appearance = statsByFolder ? UiControls.ControlAppearance.Primary : UiControls.ControlAppearance.Secondary;
+        }
+
+        void Group_Click(object sender, RoutedEventArgs e)
+        {
+            statsByFolder = (string)((FrameworkElement)sender).Tag == "folders";
+            UpdateGroupButtons();
+            RefreshStats();
+        }
+
         void Period_Click(object sender, RoutedEventArgs e)
         {
             periodDays = int.Parse((string)((FrameworkElement)sender).Tag);
@@ -295,8 +339,14 @@ namespace TillerApp
         {
             var now = DateTime.Now;
             var entries = app.Store.Data.Entries;
-            var projects = app.Store.Data.Projects;
+            var order = app.Store.Ordered();
             var to = now.Date.AddDays(1);
+
+            // by folder: the time of a project in a folder counts for its folder
+            bool hasFolders = order.Any(p => p.IsFolder);
+            GroupButtons.Visibility = hasFolders ? Visibility.Visible : Visibility.Collapsed;
+            bool byFolder = statsByFolder && hasFolders;
+            string KeyOf(string id) => byFolder ? (app.Store.Find(id)?.ParentId ?? id) : id;
 
             bool monthly = periodDays == 365 || periodDays == 0;
             DateTime from;
@@ -304,8 +354,10 @@ namespace TillerApp
             else if (periodDays == 365) from = Stats.StartOfMonth(now).AddMonths(-11);
             else from = Stats.StartOfMonth(entries.Count == 0 ? now : entries.Min(x => x.Start));
 
-            var chunks = Stats.Split(entries, from, to, now);
-            int ProjectOrder(string id) => projects.FindIndex(p => p.Id == id);
+            var chunks = Stats.Split(entries, from, to, now)
+                .Select(c => new DayChunk { Day = c.Day, ProjectId = KeyOf(c.ProjectId), Seconds = c.Seconds })
+                .ToList();
+            int ProjectOrder(string id) => order.FindIndex(p => p.Id == id);
             Brush BrushFor(string id) => Ui.BrushOf(app.Store.Find(id)?.Color);
             string NameFor(string id) => app.Store.Find(id)?.Name ?? "?";
 
@@ -546,8 +598,23 @@ namespace TillerApp
         // ============================================================ in-window dialog
 
         Task<string> AskAsync(string title, string message, string input, string primary,
-                              bool danger = false, string color = null)
+                              bool danger = false, string color = null,
+                              bool askParent = false, string parentId = null)
         {
+            // folder picker (only when there are folders to pick from)
+            dialogParent = parentId;
+            var folders = app.Store.Folders;
+            DialogParentPanel.Visibility = askParent && folders.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            DialogParent.Items.Clear();
+            if (askParent)
+            {
+                DialogParent.Items.Add(new ComboBoxItem { Content = Loc.T("NoFolder"), Tag = null });
+                foreach (var f in folders)
+                    DialogParent.Items.Add(new ComboBoxItem { Content = f.Name, Tag = f.Id });
+                DialogParent.SelectedItem = DialogParent.Items.Cast<ComboBoxItem>()
+                    .FirstOrDefault(i => (string)i.Tag == parentId) ?? DialogParent.Items[0];
+            }
+
             dialogTcs?.TrySetResult(null);
             DialogTitle.Text = title;
             DialogMessage.Text = message ?? "";
@@ -616,8 +683,12 @@ namespace TillerApp
             tcs?.TrySetResult(result);
         }
 
-        void DialogPrimary_Click(object sender, RoutedEventArgs e) =>
+        void DialogPrimary_Click(object sender, RoutedEventArgs e)
+        {
+            if (DialogParentPanel.Visibility == Visibility.Visible)
+                dialogParent = (DialogParent.SelectedItem as ComboBoxItem)?.Tag as string;
             CloseDialog(DialogInput.Visibility == Visibility.Visible ? DialogInput.Text : "ok");
+        }
 
         void DialogCancel_Click(object sender, RoutedEventArgs e) => CloseDialog(null);
 
@@ -627,7 +698,7 @@ namespace TillerApp
         {
             if (refreshing) return;
             var id = SelectedProjectId;
-            if (id != null) app.Store.Data.LastProjectId = id;
+            if (id != null && !app.Store.IsFolder(id)) app.Store.Data.LastProjectId = id;
             RefreshEntries();
         }
 
@@ -638,7 +709,8 @@ namespace TillerApp
                 app.StopTimer();
                 return;
             }
-            var id = app.Store.Find(app.Store.Data.LastProjectId)?.Id ?? app.Store.Data.Projects.FirstOrDefault()?.Id;
+            var last = app.Store.Find(app.Store.Data.LastProjectId);
+            var id = last != null && !last.IsFolder ? last.Id : app.Store.Trackable.FirstOrDefault()?.Id;
             if (id == null)
             {
                 await AskAsync(Loc.T("NoSelectionTitle"), Loc.T("NoProjects"), null, Loc.T("OK"));
@@ -658,11 +730,26 @@ namespace TillerApp
 
         async void New_Click(object sender, RoutedEventArgs e)
         {
+            // created in the selected folder, or in the folder of the selected project
+            var sel = app.Store.Find(SelectedProjectId);
+            string folderId = sel == null ? null : (sel.IsFolder ? sel.Id : sel.ParentId);
             var name = await AskAsync(Loc.T("NewProject"), null, "", Loc.T("Create"),
+                color: Palette.Next(app.Store.Data.Projects), askParent: true, parentId: folderId);
+            if (string.IsNullOrWhiteSpace(name)) return;
+            var p = app.Store.AddProject(name.Trim(), dialogColor, false, dialogParent);
+            app.Store.Data.LastProjectId = p.Id;
+            pendingSelect = p.Id;
+            ProjectsList.SelectedItem = null;
+            app.RefreshAll();
+        }
+
+        async void NewFolder_Click(object sender, RoutedEventArgs e)
+        {
+            var name = await AskAsync(Loc.T("NewFolder"), null, "", Loc.T("Create"),
                 color: Palette.Next(app.Store.Data.Projects));
             if (string.IsNullOrWhiteSpace(name)) return;
-            var p = app.Store.AddProject(name.Trim(), dialogColor);
-            app.Store.Data.LastProjectId = p.Id;
+            var f = app.Store.AddProject(name.Trim(), dialogColor, true);
+            pendingSelect = f.Id;
             ProjectsList.SelectedItem = null;
             app.RefreshAll();
         }
@@ -671,9 +758,12 @@ namespace TillerApp
         {
             var p = app.Store.Find(SelectedProjectId);
             if (p == null) return;
-            var name = await AskAsync(Loc.T("EditProject"), null, p.Name, Loc.T("Save"), color: p.Color ?? Palette.Colors[0]);
+            var name = await AskAsync(Loc.T(p.IsFolder ? "EditFolder" : "EditProject"), null, p.Name, Loc.T("Save"),
+                color: p.Color ?? Palette.Colors[0], askParent: !p.IsFolder, parentId: p.ParentId);
             if (string.IsNullOrWhiteSpace(name)) return;
             app.Store.UpdateProject(p.Id, name.Trim(), dialogColor);
+            if (!p.IsFolder) app.Store.MoveProject(p.Id, dialogParent);
+            pendingSelect = p.Id;
             app.RefreshAll();
         }
 
@@ -681,9 +771,11 @@ namespace TillerApp
         {
             var p = app.Store.Find(SelectedProjectId);
             if (p == null) return;
-            int n = app.Store.EntriesFor(p.Id).Count;
             var ok = await AskAsync(Loc.F("DeleteProjectTitle", p.Name),
-                Loc.F("DeleteProjectMsg", n), null, Loc.T("Delete"), danger: true);
+                p.IsFolder
+                    ? Loc.F("DeleteFolderMsg", app.Store.ChildrenOf(p.Id).Count)
+                    : Loc.F("DeleteProjectMsg", app.Store.EntriesFor(p.Id).Count),
+                null, Loc.T("Delete"), danger: true);
             if (ok == null) return;
             var running = app.Store.Running;
             if (running != null && running.ProjectId == p.Id) app.StopTimer();
