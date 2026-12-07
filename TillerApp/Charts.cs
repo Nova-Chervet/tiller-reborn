@@ -50,6 +50,10 @@ namespace TillerApp
             public double Value;
             public Brush Brush;
             public string ValueText;
+            /// <summary>0 = top level, 1 = project shown under its folder.</summary>
+            public int Level;
+            /// <summary>Folder row: label in bold.</summary>
+            public bool IsGroup;
         }
 
         public class Segment
@@ -85,8 +89,10 @@ namespace TillerApp
                     Text = b.Label,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(0, 0, 10, 0)
+                    FontWeight = b.IsGroup ? FontWeights.SemiBold : FontWeights.Normal,
+                    Margin = new Thickness(16 * b.Level, 0, 10, 0)
                 };
+                if (b.Level > 0) label.Opacity = 0.85;
                 row.Children.Add(label);
 
                 var track = new Grid { Height = 14, VerticalAlignment = VerticalAlignment.Center };

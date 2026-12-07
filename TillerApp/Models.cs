@@ -281,6 +281,7 @@ namespace TillerApp
         public static string Short(TimeSpan t)
         {
             if (t.TotalHours >= 1) return $"{(int)t.TotalHours} h {t.Minutes:00}";
+            if (t.TotalMinutes < 1 && t.Seconds > 0) return $"{t.Seconds} s";
             return $"{t.Minutes} min";
         }
     }

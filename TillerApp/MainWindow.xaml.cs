@@ -383,15 +383,40 @@ namespace TillerApp
                 : Kpi(Loc.T("TopProject"), NameFor(top.Id), Fmt.Short(TimeSpan.FromSeconds(top.Seconds)), BrushFor(top.Id)));
 
             // ---- time per project
-            ByProjectChart.Content = byProject.Count == 0
-                ? (object)Ui.Caption(Loc.T("NoData"))
-                : Charts.HorizontalBars(byProject.Select(x => new Charts.Bar
+            // by project: folders with the total of their projects, their projects indented underneath
+            Charts.Bar BarFor(string id, double seconds, int level, bool isGroup) => new Charts.Bar
+            {
+                Label = NameFor(id),
+                Value = seconds,
+                Brush = BrushFor(id),
+                ValueText = Fmt.Short(TimeSpan.FromSeconds(seconds)),
+                Level = level,
+                IsGroup = isGroup
+            };
+            var bars = new List<Charts.Bar>();
+            if (byFolder)
+                bars.AddRange(byProject.Select(x => BarFor(x.Id, x.Seconds, 0, app.Store.IsFolder(x.Id))));
+            else
+            {
+                var groups = byProject
+                    .GroupBy(x => app.Store.Find(x.Id)?.ParentId ?? x.Id)
+                    .Select(g => new { Id = g.Key, Seconds = g.Sum(x => x.Seconds), Items = g.ToList() })
+                    .OrderByDescending(g => g.Seconds);
+                foreach (var g in groups)
                 {
-                    Label = NameFor(x.Id),
-                    Value = x.Seconds,
-                    Brush = BrushFor(x.Id),
-                    ValueText = Fmt.Short(TimeSpan.FromSeconds(x.Seconds))
-                }).ToList());
+                    if (!app.Store.IsFolder(g.Id))
+                    {
+                        bars.Add(BarFor(g.Id, g.Seconds, 0, false));
+                        continue;
+                    }
+                    bars.Add(BarFor(g.Id, g.Seconds, 0, true));
+                    foreach (var x in g.Items.OrderByDescending(x => x.Seconds))
+                        bars.Add(BarFor(x.Id, x.Seconds, 1, false));
+                }
+            }
+            ByProjectChart.Content = bars.Count == 0
+                ? (object)Ui.Caption(Loc.T("NoData"))
+                : Charts.HorizontalBars(bars);
 
             List<Charts.Segment> Segments(IEnumerable<DayChunk> cs) => cs
                 .GroupBy(c => c.ProjectId)
