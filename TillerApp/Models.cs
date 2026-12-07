@@ -10,7 +10,25 @@ namespace TillerApp
     {
         public string Id { get; set; }
         public string Name { get; set; }
+        /// <summary>Hex colour, e.g. "#4FC3F7".</summary>
+        public string Color { get; set; }
         public DateTime Created { get; set; }
+    }
+
+    /// <summary>Project colours offered in the app (readable with white text, nice on dark and light themes).</summary>
+    public static class Palette
+    {
+        public static readonly string[] Colors =
+        {
+            "#4FC3F7", "#7986CB", "#9575CD", "#F06292", "#E57373",
+            "#FF8A65", "#FFB74D", "#DCE775", "#81C784", "#4DB6AC",
+        };
+
+        public static string Next(IList<Project> existing)
+        {
+            var used = new HashSet<string>(existing.Select(p => p.Color));
+            return Colors.FirstOrDefault(c => !used.Contains(c)) ?? Colors[existing.Count % Colors.Length];
+        }
     }
 
     public class TimeEntry
@@ -72,6 +90,10 @@ namespace TillerApp
             if (s.Data.Projects == null) s.Data.Projects = new List<Project>();
             if (s.Data.Entries == null) s.Data.Entries = new List<TimeEntry>();
             if (s.Data.Settings == null) s.Data.Settings = new AppSettings();
+            // projects created before colours existed get one from the palette
+            for (int i = 0; i < s.Data.Projects.Count; i++)
+                if (string.IsNullOrEmpty(s.Data.Projects[i].Color))
+                    s.Data.Projects[i].Color = Palette.Colors[i % Palette.Colors.Length];
             var st = s.Data.Settings;
             st.StepsPerTurn = Math.Clamp(st.StepsPerTurn, AppSettings.MinStepsPerTurn, AppSettings.MaxStepsPerTurn);
             st.MinEntrySeconds = Math.Clamp(st.MinEntrySeconds, 0, AppSettings.MaxMinEntrySeconds);
@@ -91,19 +113,26 @@ namespace TillerApp
 
         public TimeEntry Running => Data.Entries.FirstOrDefault(e => e.End == null);
 
-        public Project AddProject(string name)
+        public Project AddProject(string name, string color = null)
         {
-            var p = new Project { Id = Guid.NewGuid().ToString("N"), Name = name, Created = DateTime.Now };
+            var p = new Project
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Name = name,
+                Color = color ?? Palette.Next(Data.Projects),
+                Created = DateTime.Now
+            };
             Data.Projects.Add(p);
             Save();
             return p;
         }
 
-        public void Rename(string id, string name)
+        public void UpdateProject(string id, string name, string color)
         {
             var p = Find(id);
             if (p == null) return;
             p.Name = name;
+            if (!string.IsNullOrEmpty(color)) p.Color = color;
             Save();
         }
 

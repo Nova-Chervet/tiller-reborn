@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
@@ -79,7 +80,8 @@ namespace TillerApp
             tick.Start();
 
             RefreshAll();
-            main.Show();
+            // started from "Start with Windows": stay in the notification area
+            if (!e.Args.Contains("--minimized")) main.Show();
         }
 
         protected override void OnExit(ExitEventArgs e)
@@ -148,9 +150,20 @@ namespace TillerApp
 
         public void RefreshAll()
         {
-            main.RefreshProjects();
+            main.RefreshData();
             main.UpdateTimer();
             UpdateTray();
+        }
+
+        /// <summary>Settings changed from the app window.</summary>
+        public void UpdateSettings(int stepsPerTurn, int minEntrySeconds)
+        {
+            var st = Store.Data.Settings;
+            st.StepsPerTurn = Math.Clamp(stepsPerTurn, AppSettings.MinStepsPerTurn, AppSettings.MaxStepsPerTurn);
+            st.MinEntrySeconds = Math.Clamp(minEntrySeconds, 0, AppSettings.MaxMinEntrySeconds);
+            Store.Save();
+            device.SetStepsPerTurn(st.StepsPerTurn);
+            main.RefreshSettings();
         }
 
         // ------------------------------------------------------------ Tiller dial
@@ -159,7 +172,7 @@ namespace TillerApp
         {
             var items = new List<DialItem>();
             foreach (var p in Store.Data.Projects)
-                items.Add(new DialItem { Id = p.Id, Name = p.Name });
+                items.Add(new DialItem { Id = p.Id, Name = p.Name, Brush = Ui.BrushOf(p.Color) });
             items.Add(new DialItem
             {
                 Id = SettingsId, Name = "⚙  " + Loc.T("Settings"),
@@ -292,6 +305,7 @@ namespace TillerApp
                         Store.Data.Settings.MinEntrySeconds = editValue;
                     }
                     Store.Save();
+                    main.RefreshSettings();
                     DialMessage(Loc.T("Saved"), Loc.F("SavedFmt",
                         Loc.T(editKey == RotationId ? "SetRotation" : "SetMinEntry"),
                         FormatSetting(editKey, editValue)));

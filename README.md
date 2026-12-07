@@ -22,17 +22,20 @@ This project brings it back to life.
 Windows 10/11 desktop app, C# / .NET 8, WPF with [WPF-UI](https://github.com/lepoco/wpfui)
 (Fluent / Windows 11 look, follows the system light/dark theme) and [HidSharp](https://www.nuget.org/packages/HidSharp).
 
-- Create, rename and delete projects; see every time entry and the total per project.
-- **Turn the Tiller**: an on-screen dial opens to pick a project (about 10 projects per full turn).
-- **Tap**: starts the timer on the selected project and lights the LED.
-  Tap again to stop: the elapsed time is shown on screen.
+- **Timer**: a big clock that takes the colour of the running project, one-click buttons to start any
+  project, and today's entries.
+- **Projects**: create, rename, delete, pick a colour; every time entry and the total per project.
+- **Statistics**: today / this week / this month / daily average / top project, time per project,
+  time per day of the week (do you really work more on Thursdays?), and a day-by-day or month-by-month
+  history, over 7 days, 30 days, 12 months or all time. Charts are coloured by project.
+- **Settings**: language (English / French), Tiller sensitivity, minimum entry length, start with Windows.
+- **Turn the Tiller**: an on-screen dial opens to pick a project. **Tap** to start, tap again to stop;
+  the LED is on while a timer runs.
 - **⚙ Settings** in the dial: adjust rotation sensitivity and the minimum entry length
   (shorter entries are discarded) with the Tiller itself, or open the app window.
 - Lives in the notification area; reconnects automatically when the Tiller is unplugged;
   a running timer survives an app restart.
 - Data is stored locally in `%APPDATA%\TillerNova\data.json`.
-
-The UI is available in English (default) and French: pick the language in the main window.
 
 ## Download
 

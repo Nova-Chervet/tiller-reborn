@@ -1,11 +1,16 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
+using System.Windows.Shapes;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using UiControls = Wpf.Ui.Controls;
 
 namespace TillerApp
@@ -15,7 +20,7 @@ namespace TillerApp
         public string Id { get; set; }
         public string Name { get; set; }
         public string TotalText { get; set; }
-        public Brush DotBrush { get; set; }
+        public Brush Brush { get; set; }
     }
 
     public class EntryRow
@@ -27,6 +32,44 @@ namespace TillerApp
         public Visibility DeleteVisibility { get; set; }
     }
 
+    public class ChipRow
+    {
+        public string Id { get; set; }
+        public string Name { get; set; }
+        public Brush Brush { get; set; }
+        public UiControls.ControlAppearance Appearance { get; set; }
+    }
+
+    public class TodayRow
+    {
+        public string Name { get; set; }
+        public Brush Brush { get; set; }
+        public string RangeText { get; set; }
+        public string DurationText { get; set; }
+    }
+
+    /// <summary>"Start with Windows" through the per-user Run registry key.</summary>
+    static class StartupHelper
+    {
+        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        const string ValueName = "TillerReborn";
+
+        public static bool IsEnabled()
+        {
+            using (var k = Registry.CurrentUser.OpenSubKey(RunKey))
+                return k?.GetValue(ValueName) != null;
+        }
+
+        public static void Set(bool on)
+        {
+            using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
+            {
+                if (on) k.SetValue(ValueName, $"\"{Environment.ProcessPath}\" --minimized");
+                else k.DeleteValue(ValueName, false);
+            }
+        }
+    }
+
     public partial class MainWindow : UiControls.FluentWindow
     {
         static readonly Brush GreenBrush = new SolidColorBrush(Color.FromRgb(46, 204, 113));
@@ -35,15 +78,26 @@ namespace TillerApp
         readonly App app;
         bool refreshing;
         bool connected;
+        string page = "home";
+        int periodDays = 7;
         TaskCompletionSource<string> dialogTcs;
+        string dialogColor;
 
         public MainWindow(App app)
         {
             InitializeComponent();
             this.app = app;
             Wpf.Ui.Appearance.SystemThemeWatcher.Watch(this);
-            SelectLanguageItem();
+
+            var v = typeof(App).Assembly.GetName().Version;
+            VersionText.Text = Loc.F("VersionFmt", v == null ? "?" : v.ToString(3));
+
+            refreshing = true;
+            NavList.SelectedIndex = 0;
+            refreshing = false;
             SetConnected(false);
+            RefreshSettings();
+            UpdatePeriodButtons();
 
             // Minimise = go to the notification area
             StateChanged += (s, e) =>
@@ -65,7 +119,21 @@ namespace TillerApp
 
         string SelectedProjectId => (ProjectsList.SelectedItem as ProjectRow)?.Id;
 
-        // ------------------------------------------------------------ display
+        // ============================================================ navigation
+
+        void Nav_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (!(NavList.SelectedItem is ListBoxItem item)) return;
+            page = (string)item.Tag;
+            HomePage.Visibility = page == "home" ? Visibility.Visible : Visibility.Collapsed;
+            ProjectsPage.Visibility = page == "projects" ? Visibility.Visible : Visibility.Collapsed;
+            StatsPage.Visibility = page == "stats" ? Visibility.Visible : Visibility.Collapsed;
+            SettingsPage.Visibility = page == "settings" ? Visibility.Visible : Visibility.Collapsed;
+            if (page == "stats") RefreshStats();
+            if (page == "settings") RefreshSettings();
+        }
+
+        // ============================================================ refresh
 
         public void SetConnected(bool isConnected)
         {
@@ -77,34 +145,30 @@ namespace TillerApp
         public void OnLanguageChanged()
         {
             SetConnected(connected);
-            SelectLanguageItem();
+            var v = typeof(App).Assembly.GetName().Version;
+            VersionText.Text = Loc.F("VersionFmt", v == null ? "?" : v.ToString(3));
+            RefreshSettings();
         }
 
-        void SelectLanguageItem()
+        /// <summary>Called by the app after any data change.</summary>
+        public void RefreshData()
         {
-            refreshing = true;
-            foreach (ComboBoxItem item in LanguageBox.Items)
-                if ((string)item.Tag == Loc.Lang) LanguageBox.SelectedItem = item;
-            refreshing = false;
+            RefreshProjects();
+            RefreshHome();
+            RefreshSettings();
+            if (page == "stats") RefreshStats();
         }
 
-        void Language_SelectionChanged(object sender, SelectionChangedEventArgs e)
-        {
-            if (refreshing) return;
-            if (LanguageBox.SelectedItem is ComboBoxItem item) app.SetLanguage((string)item.Tag);
-        }
-
-        public void RefreshProjects()
+        void RefreshProjects()
         {
             refreshing = true;
             var selected = SelectedProjectId ?? app.Store.Data.LastProjectId;
-            var running = app.Store.Running;
             var rows = app.Store.Data.Projects.Select(p => new ProjectRow
             {
                 Id = p.Id,
                 Name = p.Name,
                 TotalText = Fmt.Short(app.Store.TotalFor(p.Id)),
-                DotBrush = running != null && running.ProjectId == p.Id ? GreenBrush : Brushes.Transparent
+                Brush = Ui.BrushOf(p.Color)
             }).ToList();
             ProjectsList.ItemsSource = rows;
             ProjectsList.SelectedItem = rows.FirstOrDefault(r => r.Id == selected);
@@ -127,6 +191,7 @@ namespace TillerApp
 
             var entries = app.Store.EntriesFor(p.Id);
             ProjectTitle.Text = p.Name;
+            ProjectColorDot.Fill = Ui.BrushOf(p.Color);
             ProjectTotal.Text = entries.Count == 0
                 ? Loc.T("NoEntriesShort")
                 : Loc.F("TotalFmt", Fmt.Long(app.Store.TotalFor(p.Id)), entries.Count);
@@ -141,9 +206,48 @@ namespace TillerApp
             }).ToList();
         }
 
+        void RefreshHome()
+        {
+            var running = app.Store.Running;
+            var projects = app.Store.Data.Projects;
+            QuickStartList.ItemsSource = projects.Select(p => new ChipRow
+            {
+                Id = p.Id,
+                Name = p.Name,
+                Brush = Ui.BrushOf(p.Color),
+                Appearance = running != null && running.ProjectId == p.Id
+                    ? UiControls.ControlAppearance.Primary
+                    : UiControls.ControlAppearance.Secondary
+            }).ToList();
+            NoProjectsHome.Visibility = projects.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+            var today = DateTime.Today;
+            var rows = app.Store.Data.Entries
+                .Where(e => (e.End ?? DateTime.Now) > today)
+                .OrderByDescending(e => e.Start)
+                .Select(e =>
+                {
+                    var p = app.Store.Find(e.ProjectId);
+                    return new TodayRow
+                    {
+                        Name = p?.Name ?? "?",
+                        Brush = Ui.BrushOf(p?.Color),
+                        RangeText = e.Start.ToString("HH:mm") + "  →  " + (e.End.HasValue ? e.End.Value.ToString("HH:mm") : Loc.T("RunningShort")),
+                        DurationText = Fmt.Long((e.End ?? DateTime.Now) - e.Start)
+                    };
+                }).ToList();
+            TodayList.ItemsSource = rows;
+            NothingTodayText.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        /// <summary>Called every second: clock, hero colours, today's total.</summary>
         public void UpdateTimer()
         {
             var r = app.Store.Running;
+            var now = DateTime.Now;
+            double todaySeconds = Stats.Total(app.Store.Data.Entries, now.Date, now.Date.AddDays(1), now);
+            TodayTotalText.Text = Loc.F("TodayTotalFmt", Fmt.Long(TimeSpan.FromSeconds(todaySeconds)));
+
             if (r == null)
             {
                 TimerClock.Text = "00:00:00";
@@ -152,22 +256,250 @@ namespace TillerApp
                 StartStopButton.Content = Loc.T("Start");
                 StartStopButton.Appearance = UiControls.ControlAppearance.Primary;
                 StartStopButton.Icon = new UiControls.SymbolIcon { Symbol = UiControls.SymbolRegular.Play24 };
+                Hero.SetResourceReference(Border.BackgroundProperty, "CardBackgroundFillColorDefaultBrush");
+                HeroText.ClearValue(TextElement.ForegroundProperty);
             }
             else
             {
                 var p = app.Store.Find(r.ProjectId);
-                TimerClock.Text = Fmt.Clock(DateTime.Now - r.Start);
+                TimerClock.Text = Fmt.Clock(now - r.Start);
                 TimerClock.Opacity = 1;
                 TimerText.Text = Loc.F("RunningFmt", p?.Name);
                 StartStopButton.Content = Loc.T("Stop");
                 StartStopButton.Appearance = UiControls.ControlAppearance.Danger;
                 StartStopButton.Icon = new UiControls.SymbolIcon { Symbol = UiControls.SymbolRegular.Stop24 };
+                var c = Ui.ColorOf(p?.Color);
+                Hero.Background = new LinearGradientBrush(c, Ui.Darken(c, 0.55), new Point(0, 0), new Point(1, 1));
+                TextElement.SetForeground(HeroText, Brushes.White);
             }
         }
 
-        // ------------------------------------------------------------ in-window dialog
+        // ============================================================ statistics
 
-        Task<string> AskAsync(string title, string message, string input, string primary, bool danger = false)
+        void UpdatePeriodButtons()
+        {
+            foreach (var b in new[] { Period7, Period30, Period365, PeriodAll })
+                b.Appearance = int.Parse((string)b.Tag) == periodDays
+                    ? UiControls.ControlAppearance.Primary
+                    : UiControls.ControlAppearance.Secondary;
+        }
+
+        void Period_Click(object sender, RoutedEventArgs e)
+        {
+            periodDays = int.Parse((string)((FrameworkElement)sender).Tag);
+            UpdatePeriodButtons();
+            RefreshStats();
+        }
+
+        void RefreshStats()
+        {
+            var now = DateTime.Now;
+            var entries = app.Store.Data.Entries;
+            var projects = app.Store.Data.Projects;
+            var to = now.Date.AddDays(1);
+
+            bool monthly = periodDays == 365 || periodDays == 0;
+            DateTime from;
+            if (periodDays == 7 || periodDays == 30) from = now.Date.AddDays(-(periodDays - 1));
+            else if (periodDays == 365) from = Stats.StartOfMonth(now).AddMonths(-11);
+            else from = Stats.StartOfMonth(entries.Count == 0 ? now : entries.Min(x => x.Start));
+
+            var chunks = Stats.Split(entries, from, to, now);
+            int ProjectOrder(string id) => projects.FindIndex(p => p.Id == id);
+            Brush BrushFor(string id) => Ui.BrushOf(app.Store.Find(id)?.Color);
+            string NameFor(string id) => app.Store.Find(id)?.Name ?? "?";
+
+            // ---- key figures
+            double today = Stats.Total(entries, now.Date, to, now);
+            double week = Stats.Total(entries, Stats.StartOfWeek(now), to, now);
+            double month = Stats.Total(entries, Stats.StartOfMonth(now), to, now);
+            int activeDays = chunks.Select(c => c.Day).Distinct().Count();
+            double average = activeDays == 0 ? 0 : chunks.Sum(c => c.Seconds) / activeDays;
+            var byProject = chunks.GroupBy(c => c.ProjectId)
+                .Select(g => new { Id = g.Key, Seconds = g.Sum(c => c.Seconds) })
+                .Where(x => x.Seconds > 0)
+                .OrderByDescending(x => x.Seconds).ToList();
+            var top = byProject.FirstOrDefault();
+
+            KpiGrid.Children.Clear();
+            KpiGrid.Children.Add(Kpi(Loc.T("Today"), Fmt.Short(TimeSpan.FromSeconds(today)), null, null));
+            KpiGrid.Children.Add(Kpi(Loc.T("ThisWeek"), Fmt.Short(TimeSpan.FromSeconds(week)), null, null));
+            KpiGrid.Children.Add(Kpi(Loc.T("ThisMonth"), Fmt.Short(TimeSpan.FromSeconds(month)), null, null));
+            KpiGrid.Children.Add(Kpi(Loc.T("DailyAverage"), Fmt.Short(TimeSpan.FromSeconds(average)), Loc.T("DailyAverageHint"), null));
+            KpiGrid.Children.Add(top == null
+                ? Kpi(Loc.T("TopProject"), "—", null, null)
+                : Kpi(Loc.T("TopProject"), NameFor(top.Id), Fmt.Short(TimeSpan.FromSeconds(top.Seconds)), BrushFor(top.Id)));
+
+            // ---- time per project
+            ByProjectChart.Content = byProject.Count == 0
+                ? (object)Ui.Caption(Loc.T("NoData"))
+                : Charts.HorizontalBars(byProject.Select(x => new Charts.Bar
+                {
+                    Label = NameFor(x.Id),
+                    Value = x.Seconds,
+                    Brush = BrushFor(x.Id),
+                    ValueText = Fmt.Short(TimeSpan.FromSeconds(x.Seconds))
+                }).ToList());
+
+            List<Charts.Segment> Segments(IEnumerable<DayChunk> cs) => cs
+                .GroupBy(c => c.ProjectId)
+                .OrderBy(g => ProjectOrder(g.Key))
+                .Select(g => new Charts.Segment { Value = g.Sum(c => c.Seconds), Brush = BrushFor(g.Key) })
+                .ToList();
+
+            // ---- by weekday (Monday first)
+            var names = Loc.Culture.DateTimeFormat.AbbreviatedDayNames; // Sunday first
+            var weekdayCols = new List<Charts.Column>();
+            double bestDay = 0;
+            for (int d = 0; d < 7; d++)
+            {
+                var dayChunks = chunks.Where(c => Stats.WeekdayIndex(c.Day) == d).ToList();
+                double total = dayChunks.Sum(c => c.Seconds);
+                int occurrences = 0;
+                for (var day = from; day < to; day = day.AddDays(1))
+                    if (Stats.WeekdayIndex(day) == d) occurrences++;
+                string name = names[(d + 1) % 7];
+                weekdayCols.Add(new Charts.Column
+                {
+                    Label = name,
+                    Segments = Segments(dayChunks),
+                    Tip = Loc.F("WeekdayTipFmt", name, Fmt.Short(TimeSpan.FromSeconds(total)),
+                        Fmt.Short(TimeSpan.FromSeconds(occurrences == 0 ? 0 : total / occurrences)))
+                });
+                bestDay = Math.Max(bestDay, total);
+            }
+            foreach (var col in weekdayCols) col.Strong = bestDay > 0 && Math.Abs(col.Total - bestDay) < 0.5;
+            ByWeekdayChart.Content = chunks.Count == 0
+                ? (object)Ui.Caption(Loc.T("NoData"))
+                : Charts.Columns(weekdayCols, 160);
+
+            // ---- history (days, or months for long periods)
+            var historyCols = new List<Charts.Column>();
+            if (!monthly)
+            {
+                for (var day = from; day < to; day = day.AddDays(1))
+                {
+                    var d0 = day;
+                    var segs = Segments(chunks.Where(c => c.Day == d0));
+                    historyCols.Add(new Charts.Column
+                    {
+                        Label = periodDays == 7 ? day.ToString("ddd dd", Loc.Culture) : day.Day.ToString(),
+                        Segments = segs,
+                        Strong = day == now.Date,
+                        Tip = Loc.F("DayTipFmt", day.ToString("dddd dd MMMM", Loc.Culture),
+                            Fmt.Short(TimeSpan.FromSeconds(segs.Sum(s => s.Value))))
+                    });
+                }
+            }
+            else
+            {
+                for (var m = Stats.StartOfMonth(from); m < to; m = m.AddMonths(1))
+                {
+                    var m0 = m;
+                    var segs = Segments(chunks.Where(c => c.Day.Year == m0.Year && c.Day.Month == m0.Month));
+                    historyCols.Add(new Charts.Column
+                    {
+                        Label = m.ToString(m.Month == 1 || periodDays == 0 && historyCols.Count == 0 ? "MMM yy" : "MMM", Loc.Culture),
+                        Segments = segs,
+                        Strong = m.Year == now.Year && m.Month == now.Month,
+                        Tip = Loc.F("DayTipFmt", m.ToString("MMMM yyyy", Loc.Culture),
+                            Fmt.Short(TimeSpan.FromSeconds(segs.Sum(s => s.Value))))
+                    });
+                }
+            }
+            int labelEvery = historyCols.Count > 40 ? 6 : historyCols.Count > 14 ? 5 : 1;
+            int last = historyCols.Count - 1;
+            HistoryChart.Content = chunks.Count == 0
+                ? (object)Ui.Caption(Loc.T("NoData"))
+                : Charts.Columns(historyCols, 200, i => i % labelEvery == 0 || i == last);
+        }
+
+        static UIElement Kpi(string title, string value, string hint, Brush dot)
+        {
+            var panel = new StackPanel();
+            panel.Children.Add(new TextBlock { Text = title, FontSize = 12, Opacity = 0.65 });
+            var valueRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
+            if (dot != null)
+                valueRow.Children.Add(new Ellipse
+                {
+                    Width = 10, Height = 10, Fill = dot,
+                    Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center
+                });
+            valueRow.Children.Add(new TextBlock
+            {
+                Text = value,
+                FontSize = 24,
+                FontWeight = FontWeights.SemiBold,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            panel.Children.Add(valueRow);
+            if (hint != null)
+                panel.Children.Add(new TextBlock { Text = hint, FontSize = 12, Opacity = 0.55, Margin = new Thickness(0, 2, 0, 0) });
+
+            var card = new Border
+            {
+                CornerRadius = new CornerRadius(12),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(18, 16, 18, 16),
+                Margin = new Thickness(6, 0, 6, 0),
+                Child = panel
+            };
+            card.SetResourceReference(Border.BackgroundProperty, "CardBackgroundFillColorDefaultBrush");
+            card.SetResourceReference(Border.BorderBrushProperty, "CardStrokeColorDefaultBrush");
+            return card;
+        }
+
+        // ============================================================ settings page
+
+        public void RefreshSettings()
+        {
+            refreshing = true;
+            foreach (ComboBoxItem item in LanguageBox.Items)
+                if ((string)item.Tag == Loc.Lang) LanguageBox.SelectedItem = item;
+            var st = app.Store.Data.Settings;
+            RotationSlider.Value = st.StepsPerTurn;
+            MinEntrySlider.Value = st.MinEntrySeconds;
+            RotationValue.Text = Loc.F("PerTurnFmt", st.StepsPerTurn);
+            MinEntryValue.Text = st.MinEntrySeconds == 0 ? Loc.T("Off") : Loc.F("SecondsFmt", st.MinEntrySeconds);
+            try { StartupToggle.IsChecked = StartupHelper.IsEnabled(); } catch { }
+            refreshing = false;
+        }
+
+        void Language_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (refreshing) return;
+            if (LanguageBox.SelectedItem is ComboBoxItem item) app.SetLanguage((string)item.Tag);
+        }
+
+        void RotationSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (refreshing || app?.Store == null) return;
+            app.UpdateSettings((int)RotationSlider.Value, app.Store.Data.Settings.MinEntrySeconds);
+        }
+
+        void MinEntrySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (refreshing || app?.Store == null) return;
+            app.UpdateSettings(app.Store.Data.Settings.StepsPerTurn, (int)MinEntrySlider.Value);
+        }
+
+        void StartupToggle_Changed(object sender, RoutedEventArgs e)
+        {
+            if (refreshing) return;
+            try { StartupHelper.Set(StartupToggle.IsChecked == true); }
+            catch { RefreshSettings(); }
+        }
+
+        void GitHub_Click(object sender, RoutedEventArgs e)
+        {
+            try { Process.Start(new ProcessStartInfo("https://github.com/Nova-Chervet/tiller-reborn") { UseShellExecute = true }); }
+            catch { }
+        }
+
+        // ============================================================ in-window dialog
+
+        Task<string> AskAsync(string title, string message, string input, string primary,
+                              bool danger = false, string color = null)
         {
             dialogTcs?.TrySetResult(null);
             DialogTitle.Text = title;
@@ -175,6 +507,9 @@ namespace TillerApp
             DialogMessage.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
             DialogInput.Visibility = input == null ? Visibility.Collapsed : Visibility.Visible;
             DialogInput.Text = input ?? "";
+            DialogColorsPanel.Visibility = color == null ? Visibility.Collapsed : Visibility.Visible;
+            dialogColor = color;
+            if (color != null) BuildColorSwatches();
             DialogPrimary.Content = primary;
             DialogPrimary.Appearance = danger ? UiControls.ControlAppearance.Danger : UiControls.ControlAppearance.Primary;
             DialogOverlay.Visibility = Visibility.Visible;
@@ -187,6 +522,43 @@ namespace TillerApp
             }), DispatcherPriority.Input);
 
             return dialogTcs.Task;
+        }
+
+        void BuildColorSwatches()
+        {
+            DialogColors.Children.Clear();
+            foreach (var hex in Palette.Colors)
+            {
+                bool selected = string.Equals(hex, dialogColor, StringComparison.OrdinalIgnoreCase);
+                var swatch = new Ellipse
+                {
+                    Width = 28, Height = 28,
+                    Fill = Ui.BrushOf(hex),
+                    StrokeThickness = selected ? 3 : 0
+                };
+                if (selected) swatch.SetResourceReference(Shape.StrokeProperty, "TextFillColorPrimaryBrush");
+                var button = new Button
+                {
+                    Content = swatch,
+                    Tag = hex,
+                    Margin = new Thickness(0, 0, 8, 8),
+                    Padding = new Thickness(0),
+                    Background = Brushes.Transparent,
+                    BorderThickness = new Thickness(0),
+                    Cursor = System.Windows.Input.Cursors.Hand,
+                    Template = SwatchTemplate()
+                };
+                button.Click += (s, e) => { dialogColor = (string)((Button)s).Tag; BuildColorSwatches(); };
+                DialogColors.Children.Add(button);
+            }
+        }
+
+        /// <summary>Bare button template: just the content, no chrome.</summary>
+        static ControlTemplate SwatchTemplate()
+        {
+            var t = new ControlTemplate(typeof(Button));
+            t.VisualTree = new FrameworkElementFactory(typeof(ContentPresenter));
+            return t;
         }
 
         void CloseDialog(string result)
@@ -202,7 +574,7 @@ namespace TillerApp
 
         void DialogCancel_Click(object sender, RoutedEventArgs e) => CloseDialog(null);
 
-        // ------------------------------------------------------------ actions
+        // ============================================================ actions
 
         void Projects_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
@@ -219,32 +591,42 @@ namespace TillerApp
                 app.StopTimer();
                 return;
             }
-            var id = SelectedProjectId;
+            var id = app.Store.Find(app.Store.Data.LastProjectId)?.Id ?? app.Store.Data.Projects.FirstOrDefault()?.Id;
             if (id == null)
             {
-                await AskAsync(Loc.T("NoSelectionTitle"), Loc.T("NoSelectionMsg"), null, Loc.T("OK"));
+                await AskAsync(Loc.T("NoSelectionTitle"), Loc.T("NoProjects"), null, Loc.T("OK"));
                 return;
             }
             app.StartTimer(id);
         }
 
+        void QuickStart_Click(object sender, RoutedEventArgs e)
+        {
+            var id = (sender as FrameworkElement)?.Tag as string;
+            if (id == null) return;
+            var running = app.Store.Running;
+            if (running != null && running.ProjectId == id) app.StopTimer();
+            else app.StartTimer(id);
+        }
+
         async void New_Click(object sender, RoutedEventArgs e)
         {
-            var name = await AskAsync(Loc.T("NewProject"), null, "", Loc.T("Create"));
+            var name = await AskAsync(Loc.T("NewProject"), null, "", Loc.T("Create"),
+                color: Palette.Next(app.Store.Data.Projects));
             if (string.IsNullOrWhiteSpace(name)) return;
-            var p = app.Store.AddProject(name.Trim());
+            var p = app.Store.AddProject(name.Trim(), dialogColor);
             app.Store.Data.LastProjectId = p.Id;
             ProjectsList.SelectedItem = null;
             app.RefreshAll();
         }
 
-        async void Rename_Click(object sender, RoutedEventArgs e)
+        async void Edit_Click(object sender, RoutedEventArgs e)
         {
             var p = app.Store.Find(SelectedProjectId);
             if (p == null) return;
-            var name = await AskAsync(Loc.T("RenameProject"), null, p.Name, Loc.T("Rename"));
+            var name = await AskAsync(Loc.T("EditProject"), null, p.Name, Loc.T("Save"), color: p.Color ?? Palette.Colors[0]);
             if (string.IsNullOrWhiteSpace(name)) return;
-            app.Store.Rename(p.Id, name.Trim());
+            app.Store.UpdateProject(p.Id, name.Trim(), dialogColor);
             app.RefreshAll();
         }
 

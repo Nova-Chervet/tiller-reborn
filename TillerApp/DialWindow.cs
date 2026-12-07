@@ -17,6 +17,8 @@ namespace TillerApp
         public string Hint { get; set; }
         /// <summary>Drawn as an empty ring (used for the Settings entry).</summary>
         public bool Hollow { get; set; }
+        /// <summary>Project colour (null = default grey).</summary>
+        public Brush Brush { get; set; }
         /// <summary>Included in the "2 / 5" counter.</summary>
         public bool Counted { get; set; } = true;
     }
@@ -164,9 +166,10 @@ namespace TillerApp
                 {
                     Width = d,
                     Height = d,
-                    Fill = it.Hollow ? (sel ? Accent : Brushes.Transparent) : (run ? Green : (sel ? Accent : DotIdle)),
-                    Stroke = sel ? White : (it.Hollow ? DotIdle : null),
-                    StrokeThickness = sel || it.Hollow ? 2 : 0
+                    Fill = it.Hollow ? (sel ? Accent : Brushes.Transparent) : (it.Brush ?? (sel ? Accent : DotIdle)),
+                    // running project: green ring around its colour
+                    Stroke = run ? Green : (sel ? White : (it.Hollow ? DotIdle : null)),
+                    StrokeThickness = run ? 3 : (sel || it.Hollow ? 2 : 0)
                 };
                 Canvas.SetLeft(dot, S / 2 + DotRadius * Math.Cos(a) - d / 2);
                 Canvas.SetTop(dot, S / 2 + DotRadius * Math.Sin(a) - d / 2);

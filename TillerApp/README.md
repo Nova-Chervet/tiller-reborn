@@ -19,7 +19,7 @@
 - The LED is on while a timer is running.
 - Minimising or closing the window sends it to the notification area;
   to quit: right-click the icon > Quit.
-- Language: English or Français, from the drop-down in the main window.
+- Language, sensitivity, minimum time and start with Windows: **Settings** page of the app.
 
 ## Data
 `%APPDATA%\TillerNova\data.json` (plain JSON, back it up if needed).
@@ -32,4 +32,5 @@ and stored with the data. Other constants, in `TillerDevice.cs` (class `GestureD
 - `TapRotTolerance = 16`: rotation tolerated during a tap
 
 ## Start with Windows
-Win+R → `shell:startup` → put a shortcut to `Tiller.exe` there.
+Toggle it in the app: Settings > Start with Windows. The app then starts in the notification area
+(registry value `TillerReborn` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`).
