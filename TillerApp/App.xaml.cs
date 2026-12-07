@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
 using Drawing = System.Drawing;
@@ -25,6 +26,16 @@ namespace TillerApp
         DispatcherTimer updateTimer;
         bool ownsMutex;
         string notifiedVersion;
+
+        // sync
+        DispatcherTimer syncSoon;   // a few seconds after a local change
+        DispatcherTimer syncTimer;  // regularly, to get changes made on other computers
+        bool syncAgain;
+        public bool Syncing { get; private set; }
+        /// <summary>Message about the last sync if it failed, else null.</summary>
+        public string SyncError { get; private set; }
+        /// <summary>Trial / subscription, from the server (null until known).</summary>
+        public AccountInfo Account { get; private set; }
 
         public UpdateState UpdateState { get; private set; } = UpdateState.Idle;
         /// <summary>Newer release found on GitHub, or null.</summary>
@@ -107,6 +118,17 @@ namespace TillerApp
             updateTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(6) };
             updateTimer.Tick += (s, a) => CheckForUpdates(false);
             updateTimer.Start();
+
+            // Sync (only when signed in): shortly after each change, every 20 seconds to get the
+            // changes made elsewhere (web, other PC), and when the window comes to the front
+            syncSoon = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            syncSoon.Tick += (s, a) => { syncSoon.Stop(); SyncNow(); };
+            syncTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
+            syncTimer.Tick += (s, a) => SyncNow();
+            syncTimer.Start();
+            main.Activated += (s, a) => SyncNow();
+            Store.DataChanged += ScheduleSync;
+            if (Store.Data.Sync.SignedIn) syncSoon.Start();
 
             RefreshAll();
             // started from "Start with Windows": stay in the notification area
@@ -429,6 +451,126 @@ namespace TillerApp
             string text = "Tiller Reborn";
             if (r != null) text = $"▶ {Store.FullName(Store.Find(r.ProjectId))} {Fmt.Clock(DateTime.Now - r.Start)}";
             tray.Text = text.Length > 63 ? text.Substring(0, 63) : text;
+        }
+
+        // ------------------------------------------------------------ account and sync
+
+        void ScheduleSync()
+        {
+            if (!Store.Data.Sync.SignedIn) return;
+            if (Syncing) { syncAgain = true; return; }
+            syncSoon.Stop();
+            syncSoon.Start();
+        }
+
+        /// <summary>Sends local changes and receives the others. Does nothing when signed out.</summary>
+        public async void SyncNow()
+        {
+            var st = Store.Data.Sync;
+            if (!st.SignedIn) return;
+            if (Syncing) { syncAgain = true; return; }
+            Syncing = true;
+            syncAgain = false;
+            main.RefreshSync();
+
+            bool changed = false;
+            var token = st.Token;
+            try
+            {
+                var server = SyncClient.Server(st);
+                var started = Store.Stamp();
+                long cursor = st.Cursor;
+                SyncResponse r = null;
+                foreach (var batch in Store.PendingChanges())
+                {
+                    batch.Cursor = cursor;
+                    r = await SyncClient.SyncAsync(server, token, batch);
+                    changed |= Store.ApplyRemote(r);
+                    cursor = r.Cursor;
+                }
+                while (r != null && r.More)
+                {
+                    r = await SyncClient.SyncAsync(server, token, new SyncRequest { Cursor = cursor });
+                    changed |= Store.ApplyRemote(r);
+                    cursor = r.Cursor;
+                }
+                if (st.Token == token) Store.CompleteSync(started, cursor); // not signed out meanwhile
+                SyncError = null;
+            }
+            catch (ApiException ex) when (ex.Status == 401)
+            {
+                // session removed (from the website, or password changed)
+                if (st.Token == token) Store.SignOut();
+                Account = null;
+                SyncError = Loc.T("SyncSignedOut");
+            }
+            catch (ApiException ex) when (ex.Status == 402)
+            {
+                SyncError = Loc.T("SyncExpired");
+                RefreshAccount();
+            }
+            catch (ApiException ex)
+            {
+                SyncError = Loc.F("SyncFailedFmt", ex.Code);
+            }
+            catch (Exception)
+            {
+                SyncError = Loc.T("SyncOffline"); // offline, server down… the timer retries
+            }
+            finally
+            {
+                Syncing = false;
+            }
+
+            if (changed)
+            {
+                device.SetLed(Store.Running != null); // a timer may have been started or stopped elsewhere
+                RefreshAll();
+            }
+            main.RefreshSync();
+            if (syncAgain || (SyncError == null && Store.Data.Sync.SignedIn && Store.HasPendingChanges))
+            {
+                syncAgain = false;
+                syncSoon.Stop();
+                syncSoon.Start();
+            }
+        }
+
+        /// <summary>Signs in on the server; throws ApiException (or a network error) for the UI to show.</summary>
+        public async Task SignInAsync(string serverUrl, string email, string password)
+        {
+            var server = SyncClient.Normalize(serverUrl);
+            var (token, user) = await SyncClient.LoginAsync(server, email, password);
+            Store.SignIn(server, user?.Email ?? email, token);
+            Account = user;
+            SyncError = null;
+            main.RefreshSync();
+            SyncNow();
+        }
+
+        public async void SignOut()
+        {
+            var st = Store.Data.Sync;
+            var server = SyncClient.Server(st);
+            var token = st.Token;
+            Store.SignOut();
+            Account = null;
+            SyncError = null;
+            main.RefreshSync();
+            try { await SyncClient.LogoutAsync(server, token); } catch { } // best effort: the token is gone here anyway
+        }
+
+        /// <summary>Reloads trial / subscription info (Settings page).</summary>
+        public async void RefreshAccount()
+        {
+            var st = Store.Data.Sync;
+            if (!st.SignedIn) return;
+            try
+            {
+                Account = await SyncClient.MeAsync(SyncClient.Server(st), st.Token);
+                main.RefreshSync();
+            }
+            catch { } // shown at the next sync if it matters
         }
 
         // ------------------------------------------------------------ updates

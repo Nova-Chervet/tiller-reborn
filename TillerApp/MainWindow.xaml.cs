@@ -104,6 +104,8 @@ namespace TillerApp
 
             var v = typeof(App).Assembly.GetName().Version;
             VersionText.Text = Loc.F("VersionFmt", v == null ? "?" : v.ToString(3));
+            SyncEmailBox.Text = app.Store.Data.Sync.Email ?? "";
+            SyncServerBox.Text = app.Store.Data.Sync.ServerUrl ?? "";
 
             refreshing = true;
             NavList.SelectedIndex = 0;
@@ -144,7 +146,7 @@ namespace TillerApp
             StatsPage.Visibility = page == "stats" ? Visibility.Visible : Visibility.Collapsed;
             SettingsPage.Visibility = page == "settings" ? Visibility.Visible : Visibility.Collapsed;
             if (page == "stats") RefreshStats();
-            if (page == "settings") RefreshSettings();
+            if (page == "settings") { RefreshSettings(); app.RefreshAccount(); }
         }
 
         // ============================================================ refresh
@@ -542,6 +544,100 @@ namespace TillerApp
             AutoUpdateToggle.IsChecked = st.CheckUpdates;
             refreshing = false;
             RefreshUpdate();
+            RefreshSync();
+        }
+
+        // ------------------------------------------------------------ account and sync
+
+        bool signingIn;
+        string signInError;
+
+        public void RefreshSync()
+        {
+            var st = app.Store.Data.Sync;
+            SignedOutPanel.Visibility = st.SignedIn ? Visibility.Collapsed : Visibility.Visible;
+            SignedInPanel.Visibility = st.SignedIn ? Visibility.Visible : Visibility.Collapsed;
+
+            if (!st.SignedIn)
+            {
+                SignInButton.IsEnabled = !signingIn;
+                SignInButton.Content = Loc.T(signingIn ? "SigningIn" : "SignIn");
+                // a sync that ended with "signed out" explains why
+                var error = signInError ?? app.SyncError;
+                SignInErrorText.Text = error ?? "";
+                SignInErrorText.Visibility = error != null ? Visibility.Visible : Visibility.Collapsed;
+                return;
+            }
+
+            SyncAccountText.Text = Loc.F("SignedInFmt", st.Email);
+            SyncPlanText.Text = PlanText(app.Account);
+            SyncPlanText.Visibility = SyncPlanText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            SyncStatusText.Text = app.Syncing ? Loc.T("SyncInProgress")
+                : app.SyncError ?? (st.LastSync == null ? Loc.T("SyncNever")
+                    : Loc.F("SyncLastFmt", st.LastSync.Value.ToLocalTime().ToString("g", Loc.Culture)));
+            SyncNowButton.IsEnabled = !app.Syncing;
+            var server = SyncClient.Server(st);
+            SyncServerText.Text = Loc.F("ServerFmt", server);
+            SyncServerText.Visibility = server != SyncClient.DefaultServer ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        static string PlanText(AccountInfo a)
+        {
+            if (a == null) return "";
+            string Date(string wire) => SyncClient.FromWire(wire)?.ToLocalTime().ToString("d", Loc.Culture) ?? "?";
+            var sub = a.Subscription;
+            if (sub != null && sub.Status == "past_due") return Loc.T("PlanPastDue");
+            if (sub != null && (sub.Status == "active" || sub.Status == "trialing"))
+                return Loc.F(sub.CancelAtPeriodEnd ? "PlanCancelsFmt" : "PlanActiveFmt", Date(sub.CurrentPeriodEnd));
+            if (a.InTrial) return Loc.F("PlanTrialFmt", Date(a.TrialEndsAt));
+            return Loc.T("PlanNone");
+        }
+
+        async void SignIn_Click(object sender, RoutedEventArgs e)
+        {
+            var email = SyncEmailBox.Text.Trim();
+            var password = SyncPasswordBox.Password;
+            if (signingIn || email.Length == 0 || password.Length == 0) return;
+            signingIn = true;
+            signInError = null;
+            RefreshSync();
+            try
+            {
+                await app.SignInAsync(SyncServerBox.Text, email, password);
+                SyncPasswordBox.Password = "";
+            }
+            catch (ApiException ex)
+            {
+                signInError = ex.Code switch
+                {
+                    "bad_credentials" => Loc.T("SignInBadCredentials"),
+                    "email_not_verified" => Loc.T("SignInNotVerified"),
+                    _ => Loc.F("SyncFailedFmt", ex.Code),
+                };
+            }
+            catch (Exception)
+            {
+                signInError = Loc.T("SignInOffline");
+            }
+            signingIn = false;
+            RefreshSync();
+        }
+
+        void SyncPassword_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (e.Key == System.Windows.Input.Key.Enter) SignIn_Click(sender, e);
+        }
+
+        void CreateAccount_Click(object sender, RoutedEventArgs e) => App.OpenUrl(SyncClient.SiteUrl + "/register");
+
+        void ManageAccount_Click(object sender, RoutedEventArgs e) => App.OpenUrl(SyncClient.SiteUrl + "/account");
+
+        void SyncNow_Click(object sender, RoutedEventArgs e) => app.SyncNow();
+
+        void SignOut_Click(object sender, RoutedEventArgs e)
+        {
+            signInError = null;
+            app.SignOut();
         }
 
         public void RefreshUpdate()

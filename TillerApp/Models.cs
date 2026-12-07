@@ -17,6 +17,8 @@ namespace TillerApp
         public bool IsFolder { get; set; }
         /// <summary>Id of the folder this project belongs to (null = top level). Only one level: folders have no parent.</summary>
         public string ParentId { get; set; }
+        /// <summary>UTC time of the last change, for sync ("last change wins").</summary>
+        public DateTime? Updated { get; set; }
     }
 
     /// <summary>Project colours offered in the app (readable with white text, nice on dark and light themes).</summary>
@@ -41,6 +43,36 @@ namespace TillerApp
         public string ProjectId { get; set; }
         public DateTime Start { get; set; }
         public DateTime? End { get; set; }
+        /// <summary>UTC time of the last change, for sync ("last change wins").</summary>
+        public DateTime? Updated { get; set; }
+    }
+
+    /// <summary>Something deleted here that the server must hear about. Kept until the next successful sync.</summary>
+    public class Tombstone
+    {
+        public bool IsProject { get; set; }
+        public string Id { get; set; }
+        public DateTime Updated { get; set; }
+        // entries: last known values (the server needs them to store the deletion)
+        public string ProjectId { get; set; }
+        public DateTime? Start { get; set; }
+        public DateTime? End { get; set; }
+    }
+
+    /// <summary>Account and sync state. Empty Token = not signed in, the app stays 100 % local.</summary>
+    public class SyncState
+    {
+        /// <summary>Server address; empty = SyncClient.DefaultServer.</summary>
+        public string ServerUrl { get; set; }
+        public string Email { get; set; }
+        public string Token { get; set; }
+        /// <summary>Last change number received from the server.</summary>
+        public long Cursor { get; set; }
+        /// <summary>Local changes made before this UTC time have been sent.</summary>
+        public DateTime? PushedUntil { get; set; }
+        public DateTime? LastSync { get; set; }
+
+        public bool SignedIn => !string.IsNullOrEmpty(Token);
     }
 
     /// <summary>Settings adjustable from the Tiller itself (dial > Settings).</summary>
@@ -64,10 +96,12 @@ namespace TillerApp
         public string LastProjectId { get; set; }
         public string Language { get; set; } = "en";
         public AppSettings Settings { get; set; } = new AppSettings();
+        public List<Tombstone> Tombstones { get; set; } = new List<Tombstone>();
+        public SyncState Sync { get; set; } = new SyncState();
     }
 
     /// <summary>Local data, stored as JSON in %APPDATA%\TillerNova\data.json</summary>
-    public class Store
+    public partial class Store
     {
         public StoreData Data { get; private set; }
         /// <summary>Set when data.json could not be read: (error message, backup path).</summary>
@@ -96,6 +130,12 @@ namespace TillerApp
             if (s.Data.Projects == null) s.Data.Projects = new List<Project>();
             if (s.Data.Entries == null) s.Data.Entries = new List<TimeEntry>();
             if (s.Data.Settings == null) s.Data.Settings = new AppSettings();
+            if (s.Data.Tombstones == null) s.Data.Tombstones = new List<Tombstone>();
+            if (s.Data.Sync == null) s.Data.Sync = new SyncState();
+            // data from before sync: everything counts as changed now, so the first sync sends it all
+            var stamp = Stamp();
+            foreach (var p in s.Data.Projects) if (p.Updated == null) p.Updated = stamp;
+            foreach (var e in s.Data.Entries) if (e.Updated == null) e.Updated = stamp;
             // projects created before colours existed get one from the palette
             for (int i = 0; i < s.Data.Projects.Count; i++)
                 if (string.IsNullOrEmpty(s.Data.Projects[i].Color))
@@ -103,13 +143,36 @@ namespace TillerApp
             // folders: one level only, and a project's parent must be an existing folder
             var folderIds = new HashSet<string>(s.Data.Projects.Where(p => p.IsFolder).Select(p => p.Id));
             foreach (var p in s.Data.Projects)
-                if (p.IsFolder || (p.ParentId != null && !folderIds.Contains(p.ParentId))) p.ParentId = null;
+                if (p.ParentId != null && (p.IsFolder || !folderIds.Contains(p.ParentId))) { p.ParentId = null; p.Updated = stamp; }
             if (s.Data.LastProjectId != null && folderIds.Contains(s.Data.LastProjectId)) s.Data.LastProjectId = null;
             var st = s.Data.Settings;
             st.StepsPerTurn = Math.Clamp(st.StepsPerTurn, AppSettings.MinStepsPerTurn, AppSettings.MaxStepsPerTurn);
             st.MinEntrySeconds = Math.Clamp(st.MinEntrySeconds, 0, AppSettings.MaxMinEntrySeconds);
             return s;
         }
+
+        /// <summary>Raised after every change to projects or entries (not settings): the app syncs a few seconds later.</summary>
+        public event Action DataChanged;
+
+        /// <summary>Now in UTC, rounded to the microsecond (what the server keeps), so timestamps compare exactly.</summary>
+        public static DateTime Stamp()
+        {
+            var t = DateTime.UtcNow;
+            return new DateTime(t.Ticks - t.Ticks % 10, DateTimeKind.Utc);
+        }
+
+        /// <summary>Save after a change to projects or entries.</summary>
+        void Commit()
+        {
+            Save();
+            DataChanged?.Invoke();
+        }
+
+        void Bury(Project p) =>
+            Data.Tombstones.Add(new Tombstone { IsProject = true, Id = p.Id, Updated = Stamp() });
+
+        void Bury(TimeEntry e) =>
+            Data.Tombstones.Add(new Tombstone { Id = e.Id, Updated = Stamp(), ProjectId = e.ProjectId, Start = e.Start, End = e.End });
 
         public void Save()
         {
@@ -173,7 +236,8 @@ namespace TillerApp
             if (folderId != null && !IsFolder(folderId)) folderId = null;
             if (p.ParentId == folderId) return;
             p.ParentId = folderId;
-            Save();
+            p.Updated = Stamp();
+            Commit();
         }
 
         // ------------------------------------------------------------ projects
@@ -187,10 +251,11 @@ namespace TillerApp
                 Color = color ?? Palette.Next(Data.Projects),
                 Created = DateTime.Now,
                 IsFolder = isFolder,
-                ParentId = !isFolder && parentId != null && IsFolder(parentId) ? parentId : null
+                ParentId = !isFolder && parentId != null && IsFolder(parentId) ? parentId : null,
+                Updated = Stamp()
             };
             Data.Projects.Add(p);
-            Save();
+            Commit();
             return p;
         }
 
@@ -200,17 +265,20 @@ namespace TillerApp
             if (p == null) return;
             p.Name = name;
             if (!string.IsNullOrEmpty(color)) p.Color = color;
-            Save();
+            p.Updated = Stamp();
+            Commit();
         }
 
         /// <summary>Deletes a project and its entries. Deleting a folder moves its projects back to the top level.</summary>
         public void DeleteProject(string id)
         {
-            foreach (var c in ChildrenOf(id)) c.ParentId = null;
+            foreach (var c in ChildrenOf(id)) { c.ParentId = null; c.Updated = Stamp(); }
+            foreach (var gone in Data.Projects.Where(x => x.Id == id)) Bury(gone);
+            foreach (var gone in Data.Entries.Where(x => x.ProjectId == id)) Bury(gone);
             Data.Projects.RemoveAll(p => p.Id == id);
             Data.Entries.RemoveAll(e => e.ProjectId == id);
             if (Data.LastProjectId == id) Data.LastProjectId = null;
-            Save();
+            Commit();
         }
 
         /// <summary>Entries of a project (of all its projects for a folder), newest first.</summary>
@@ -234,10 +302,10 @@ namespace TillerApp
         {
             if (IsFolder(projectId)) return null; // folders have no time of their own
             if (Running != null) Stop();
-            var e = new TimeEntry { Id = Guid.NewGuid().ToString("N"), ProjectId = projectId, Start = DateTime.Now };
+            var e = new TimeEntry { Id = Guid.NewGuid().ToString("N"), ProjectId = projectId, Start = DateTime.Now, Updated = Stamp() };
             Data.Entries.Add(e);
             Data.LastProjectId = projectId;
-            Save();
+            Commit();
             return e;
         }
 
@@ -250,19 +318,22 @@ namespace TillerApp
             var r = Running;
             if (r == null) return null;
             r.End = DateTime.Now;
+            r.Updated = Stamp();
             if ((r.End.Value - r.Start).TotalSeconds < Data.Settings.MinEntrySeconds)
             {
+                Bury(r); // it may already be on the server, as a running timer
                 Data.Entries.Remove(r);
                 discarded = true;
             }
-            Save();
+            Commit();
             return r;
         }
 
         public void DeleteEntry(string id)
         {
+            foreach (var gone in Data.Entries.Where(x => x.Id == id)) Bury(gone);
             Data.Entries.RemoveAll(e => e.Id == id);
-            Save();
+            Commit();
         }
     }
 

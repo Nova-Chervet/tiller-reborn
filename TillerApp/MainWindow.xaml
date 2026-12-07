@@ -383,6 +383,79 @@
 
                         <Border Style="{StaticResource Card}" Margin="0,0,0,12">
                             <StackPanel>
+                                <TextBlock Text="{Binding [Account], Source={x:Static local:Loc.Instance}}"
+                                           FontSize="14" FontWeight="SemiBold"/>
+                                <TextBlock Text="{Binding [AccountHint], Source={x:Static local:Loc.Instance}}"
+                                           Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,2,20,16"/>
+
+                                <!-- signed out: sign-in form -->
+                                <StackPanel x:Name="SignedOutPanel">
+                                    <!-- fields in a fixed-width column -->
+                                    <Grid HorizontalAlignment="Left">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="360"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding [Email], Source={x:Static local:Loc.Instance}}"
+                                                       Style="{StaticResource Caption}" Margin="0,0,0,6"/>
+                                            <ui:TextBox x:Name="SyncEmailBox" HorizontalAlignment="Stretch" MinWidth="360"
+                                                        Margin="0,0,0,12"/>
+                                            <TextBlock Text="{Binding [Password], Source={x:Static local:Loc.Instance}}"
+                                                       Style="{StaticResource Caption}" Margin="0,0,0,6"/>
+                                            <ui:PasswordBox x:Name="SyncPasswordBox" HorizontalAlignment="Stretch" MinWidth="360"
+                                                            Margin="0,0,0,16" KeyDown="SyncPassword_KeyDown"/>
+                                        </StackPanel>
+                                    </Grid>
+                                    <StackPanel Orientation="Horizontal">
+                                        <ui:Button x:Name="SignInButton" MinWidth="130" Appearance="Primary"
+                                                   Content="{Binding [SignIn], Source={x:Static local:Loc.Instance}}"
+                                                   Click="SignIn_Click"/>
+                                        <ui:Button Margin="8,0,0,0" Icon="{ui:SymbolIcon Open24}"
+                                                   Content="{Binding [CreateAccount], Source={x:Static local:Loc.Instance}}"
+                                                   Click="CreateAccount_Click"/>
+                                    </StackPanel>
+                                    <TextBlock x:Name="SignInErrorText" Foreground="#E57373" TextWrapping="Wrap"
+                                               Margin="0,10,0,0" Visibility="Collapsed"/>
+                                    <Expander Margin="0,16,0,0"
+                                              Header="{Binding [Advanced], Source={x:Static local:Loc.Instance}}">
+                                        <StackPanel Margin="0,8,0,0">
+                                            <TextBlock Text="{Binding [ServerUrlHint], Source={x:Static local:Loc.Instance}}"
+                                                       Style="{StaticResource Caption}" Margin="0,0,0,6"/>
+                                            <Grid HorizontalAlignment="Left">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="360"/>
+                                                </Grid.ColumnDefinitions>
+                                                <ui:TextBox x:Name="SyncServerBox" HorizontalAlignment="Stretch" MinWidth="360"
+                                                            PlaceholderText="https://tiller.novamisoft.ch/api"/>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Expander>
+                                </StackPanel>
+
+                                <!-- signed in: status and actions -->
+                                <DockPanel x:Name="SignedInPanel" Visibility="Collapsed">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <ui:Button x:Name="SyncNowButton" Margin="0,0,8,0" Icon="{ui:SymbolIcon ArrowSync24}"
+                                                   Content="{Binding [SyncNow], Source={x:Static local:Loc.Instance}}"
+                                                   Click="SyncNow_Click"/>
+                                        <ui:Button Margin="0,0,8,0" Icon="{ui:SymbolIcon Open24}"
+                                                   Content="{Binding [ManageAccount], Source={x:Static local:Loc.Instance}}"
+                                                   Click="ManageAccount_Click"/>
+                                        <ui:Button Content="{Binding [SignOut], Source={x:Static local:Loc.Instance}}"
+                                                   Click="SignOut_Click"/>
+                                    </StackPanel>
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,20,0">
+                                        <TextBlock x:Name="SyncAccountText" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                        <TextBlock x:Name="SyncPlanText" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                        <TextBlock x:Name="SyncStatusText" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                        <TextBlock x:Name="SyncServerText" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                            <StackPanel>
                                 <TextBlock Text="{Binding [SettingsTiller], Source={x:Static local:Loc.Instance}}"
                                            FontSize="14" FontWeight="SemiBold"/>
                                 <TextBlock Text="{Binding [SettingsTillerNote], Source={x:Static local:Loc.Instance}}"
