@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 
@@ -30,7 +31,6 @@ namespace TillerApp
         const double DotRadius = 160;  // radius of the ring
 
         static readonly Brush Bg = new SolidColorBrush(Color.FromArgb(235, 28, 28, 34));
-        static readonly Brush Ring = new SolidColorBrush(Color.FromArgb(255, 60, 60, 70));
         static readonly Brush DotIdle = new SolidColorBrush(Color.FromArgb(255, 110, 110, 125));
         static readonly Brush Accent = new SolidColorBrush(Color.FromArgb(255, 79, 195, 247));
         static readonly Brush Green = new SolidColorBrush(Color.FromArgb(255, 46, 204, 113));
@@ -42,6 +42,12 @@ namespace TillerApp
         IList<DialItem> items;
         int index;
         bool showingSelection;
+
+        // Selection "slice": a wedge from the centre to the edge, in the colour of the selected item,
+        // that turns to the selected item when the Tiller is turned
+        readonly Path slice = new Path { IsHitTestVisible = false };
+        readonly RotateTransform sliceRotate = new RotateTransform(0, S / 2, S / 2);
+        int sliceCount = -1;
 
         /// <summary>Raised when the dial hides itself after a period without activity.</summary>
         public event Action AutoHidden;
@@ -59,6 +65,7 @@ namespace TillerApp
             Height = S;
 
             canvas = new Canvas { Width = S, Height = S };
+            slice.RenderTransform = sliceRotate;
             Content = canvas;
 
             hideTimer = new DispatcherTimer();
@@ -143,9 +150,7 @@ namespace TillerApp
         void DrawBase()
         {
             canvas.Children.Clear();
-            var bg = new Ellipse { Width = S - 4, Height = S - 4, Fill = Bg, Stroke = Ring, StrokeThickness = 2 };
-            Canvas.SetLeft(bg, 2);
-            Canvas.SetTop(bg, 2);
+            var bg = new Ellipse { Width = S, Height = S, Fill = Bg };
             canvas.Children.Add(bg);
         }
 
@@ -154,6 +159,10 @@ namespace TillerApp
             DrawBase();
             int n = items.Count;
             if (n == 0) return;
+
+            var selItem = items[index];
+            UpdateSlice(n, selItem.Hollow ? Accent : selItem.Brush ?? Accent, animate: IsVisible);
+            canvas.Children.Add(slice);
 
             for (int k = 0; k < n; k++)
             {
@@ -200,6 +209,63 @@ namespace TillerApp
                 }
                 AddText($"{pos} / {total}", 12, Grey, S / 2 + 26, FontWeights.Normal);
             }
+        }
+
+        void UpdateSlice(int n, Brush brush, bool animate)
+        {
+            if (n != sliceCount)
+            {
+                sliceCount = n;
+                slice.Data = MakeWedge(Math.Min(360.0 / n, 120)); // one item = a slice of 120° at most
+            }
+
+            // transparent around the text in the middle, coloured towards the edge
+            var c = (brush as SolidColorBrush)?.Color ?? Colors.White;
+            slice.Fill = new RadialGradientBrush
+            {
+                MappingMode = BrushMappingMode.Absolute,
+                Center = new Point(S / 2, S / 2),
+                GradientOrigin = new Point(S / 2, S / 2),
+                RadiusX = S / 2,
+                RadiusY = S / 2,
+                GradientStops =
+                {
+                    new GradientStop(Color.FromArgb(0, c.R, c.G, c.B), 0.2),
+                    new GradientStop(Color.FromArgb(150, c.R, c.G, c.B), 1),
+                },
+            };
+
+            // turn the short way round to the selected item
+            double target = 360.0 * index / n;
+            double current = sliceRotate.Angle;
+            double delta = ((target - current) % 360 + 540) % 360 - 180;
+            if (Math.Abs(delta) < 0.01) return;
+            if (!animate)
+            {
+                sliceRotate.BeginAnimation(RotateTransform.AngleProperty, null);
+                sliceRotate.Angle = target;
+                return;
+            }
+            sliceRotate.BeginAnimation(RotateTransform.AngleProperty,
+                new DoubleAnimation(current + delta, TimeSpan.FromMilliseconds(180))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                });
+        }
+
+        /// <summary>Wedge from the centre to the edge, pointing up (12 o'clock).</summary>
+        static Geometry MakeWedge(double sweepDeg)
+        {
+            double c = S / 2, r = S / 2;
+            double a0 = (-90 - sweepDeg / 2) * Math.PI / 180, a1 = (-90 + sweepDeg / 2) * Math.PI / 180;
+            var fig = new PathFigure { StartPoint = new Point(c, c), IsClosed = true, IsFilled = true };
+            fig.Segments.Add(new LineSegment(new Point(c + r * Math.Cos(a0), c + r * Math.Sin(a0)), false));
+            fig.Segments.Add(new ArcSegment(new Point(c + r * Math.Cos(a1), c + r * Math.Sin(a1)),
+                new Size(r, r), 0, sweepDeg > 180, SweepDirection.Clockwise, false));
+            var g = new PathGeometry();
+            g.Figures.Add(fig);
+            g.Freeze();
+            return g;
         }
 
         void AddText(string text, double size, Brush brush, double top, FontWeight weight)

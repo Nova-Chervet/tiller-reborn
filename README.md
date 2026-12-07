@@ -1,3 +1,5 @@
+<img src="TillerApp/Assets/TillerReborn.png" width="96" align="right" alt="Tiller Reborn icon">
+
 # Tiller Reborn
 
 A new companion app and a documented USB protocol for the **Tiller** time tracker.
@@ -19,7 +21,7 @@ This project brings it back to life.
 
 ## The app (`TillerApp/`)
 
-Windows 10/11 desktop app, C# / .NET 8, WPF with [WPF-UI](https://github.com/lepoco/wpfui)
+Windows 10/11 desktop app, C# / .NET 10, WPF with [WPF-UI](https://github.com/lepoco/wpfui)
 (Fluent / Windows 11 look, follows the system light/dark theme) and [HidSharp](https://www.nuget.org/packages/HidSharp).
 
 - **Timer**: a big clock that takes the colour of the running project, one-click buttons to start any
@@ -29,6 +31,9 @@ Windows 10/11 desktop app, C# / .NET 8, WPF with [WPF-UI](https://github.com/lep
   time per day of the week (do you really work more on Thursdays?), and a day-by-day or month-by-month
   history, over 7 days, 30 days, 12 months or all time. Charts are coloured by project.
 - **Settings**: language (English / French), Tiller sensitivity, minimum entry length, start with Windows.
+- **Updates**: the app checks GitHub for a new release at startup and every 6 hours, shows a notification,
+  and updates itself in one click (download, SHA-256 check, restart; a running timer keeps running).
+  Automatic checks can be turned off in Settings.
 - **Turn the Tiller**: an on-screen dial opens to pick a project. **Tap** to start, tap again to stop;
   the LED is on while a timer runs.
 - **⚙ Settings** in the dial: adjust rotation sensitivity and the minimum entry length
@@ -41,6 +46,7 @@ Windows 10/11 desktop app, C# / .NET 8, WPF with [WPF-UI](https://github.com/lep
 
 Get `Tiller-x.y.z-win-x64.exe` from the [Releases](https://github.com/Nova-Chervet/tiller-reborn/releases) page.
 It is a single, self-contained file: nothing to install, no .NET runtime needed. Plug in the Tiller and run it.
+From version 1.2.0 on, the app updates itself: **Settings > Updates**.
 
 The exe is not code-signed, so Windows SmartScreen may show a warning the first time:
 click **More info**, then **Run anyway**.
@@ -49,7 +55,7 @@ click **More info**, then **Run anyway**.
 
 ### Requirements
 - Windows 10 or 11 (the app uses WPF, so it only builds and runs on Windows)
-- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0): `winget install Microsoft.DotNet.SDK.8`
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0): `winget install Microsoft.DotNet.SDK.10`
 - Git
 
 NuGet packages (WPF-UI, HidSharp) are restored automatically on the first build.
@@ -61,7 +67,7 @@ cd tiller-reborn\TillerApp
 build.bat
 ```
 `build.bat` compiles the app into `TillerApp\publish\Tiller.exe` and starts it.
-This build is framework-dependent: it needs the .NET 8 Desktop Runtime, which the SDK already includes.
+This build is framework-dependent: it needs the .NET 10 Desktop Runtime, which the SDK already includes.
 
 ### Self-contained build (same as the releases)
 ```
@@ -133,6 +139,7 @@ Python 3, `pip install hidapi` (the comments and prompts are in French).
 - `tiller_led_explore.py`: interactive console (send raw bytes, sweep one byte)
 - `tiller_log.csv`: reference capture (one full turn left, one full turn right)
 - `tiller_led_found.csv`: the LED command discovery
+- `make_icon.py`: generates the app icons in `TillerApp/Assets/` (`pip install pillow numpy`)
 
 ## Credits
 

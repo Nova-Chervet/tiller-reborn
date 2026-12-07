@@ -5,6 +5,7 @@
         xmlns:local="clr-namespace:TillerApp"
         Title="Tiller Reborn" Width="1140" Height="740" MinWidth="920" MinHeight="580"
         WindowStartupLocation="CenterScreen"
+        Icon="pack://application:,,,/Assets/TillerReborn.ico"
         ExtendsContentIntoTitleBar="True"
         WindowBackdropType="Mica"
         WindowCornerPreference="Round">
@@ -40,7 +41,11 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <ui:TitleBar Grid.Row="0" Title="Tiller Reborn"/>
+        <ui:TitleBar Grid.Row="0" Title="Tiller Reborn">
+            <ui:TitleBar.Icon>
+                <ui:ImageIcon Source="pack://application:,,,/Assets/TillerReborn.ico"/>
+            </ui:TitleBar.Icon>
+        </ui:TitleBar>
 
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
@@ -388,6 +393,34 @@
                                                Style="{StaticResource Caption}" Margin="0,2,0,0"/>
                                 </StackPanel>
                             </DockPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <DockPanel>
+                                    <ui:ToggleSwitch x:Name="AutoUpdateToggle" DockPanel.Dock="Right" VerticalAlignment="Center"
+                                                     Checked="AutoUpdateToggle_Changed" Unchecked="AutoUpdateToggle_Changed"/>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding [Updates], Source={x:Static local:Loc.Instance}}"
+                                                   FontSize="14" FontWeight="SemiBold"/>
+                                        <TextBlock Text="{Binding [AutoUpdateHint], Source={x:Static local:Loc.Instance}}"
+                                                   Style="{StaticResource Caption}" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <DockPanel Margin="0,16,0,0">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <ui:Button x:Name="ReleaseNotesButton" Margin="0,0,8,0" Visibility="Collapsed"
+                                                   Content="{Binding [WhatsNew], Source={x:Static local:Loc.Instance}}"
+                                                   Click="ReleaseNotes_Click"/>
+                                        <ui:Button x:Name="UpdateButton" MinWidth="150" Click="UpdateButton_Click"/>
+                                    </StackPanel>
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,20,0">
+                                        <TextBlock x:Name="UpdateStatusText" TextWrapping="Wrap"/>
+                                        <ProgressBar x:Name="UpdateProgressBar" Height="4" Margin="0,8,0,0"
+                                                     Minimum="0" Maximum="1" Visibility="Collapsed"/>
+                                    </StackPanel>
+                                </DockPanel>
+                            </StackPanel>
                         </Border>
 
                         <Border Style="{StaticResource Card}">

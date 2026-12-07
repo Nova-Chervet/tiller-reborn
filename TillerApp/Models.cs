@@ -49,6 +49,8 @@ namespace TillerApp
         public int StepsPerTurn { get; set; } = 10;
         /// <summary>Entries shorter than this are discarded when the timer stops (0 = keep all).</summary>
         public int MinEntrySeconds { get; set; } = 5;
+        /// <summary>Look for new versions on GitHub at startup and every few hours.</summary>
+        public bool CheckUpdates { get; set; } = true;
     }
 
     public class StoreData

@@ -10,3 +10,6 @@ publish/
 tiller_fuzz_log.csv
 tiller_explore_log.csv
 tiller_led_results.csv
+
+Claude outputs/
+tools/make_icon.py

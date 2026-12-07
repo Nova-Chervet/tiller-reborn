@@ -22,6 +22,15 @@ namespace TillerApp
         Forms.ToolStripItem stopItem;
         Drawing.Icon iconIdle, iconRunning;
         DispatcherTimer tick;
+        DispatcherTimer updateTimer;
+        bool ownsMutex;
+        string notifiedVersion;
+
+        public UpdateState UpdateState { get; private set; } = UpdateState.Idle;
+        /// <summary>Newer release found on GitHub, or null.</summary>
+        public UpdateInfo UpdateAvailable { get; private set; }
+        public double UpdateProgress { get; private set; }
+        public string UpdateError { get; private set; }
         // Dial state machine: closed -> project ring -> settings menu -> value editor
         enum DialMode { Closed, Projects, SettingsMenu, EditValue }
         DialMode mode = DialMode.Closed;
@@ -43,17 +52,20 @@ namespace TillerApp
             Store = Store.Load();
             Loc.SetLanguage(Store.Data.Language);
 
-            singleInstance = new Mutex(true, "TillerNova.SingleInstance", out bool created);
-            if (!created)
+            // After an update, the new exe waits for the old instance to exit
+            singleInstance = new Mutex(false, "TillerNova.SingleInstance");
+            try { ownsMutex = singleInstance.WaitOne(e.Args.Contains(Updater.AfterUpdateArg) ? 20000 : 0); }
+            catch (AbandonedMutexException) { ownsMutex = true; } // previous instance exited without releasing it
+            if (!ownsMutex)
             {
-                MessageBox.Show(Loc.T("AlreadyRunning"), "Tiller");
+                MessageBox.Show(Loc.T("AlreadyRunning"), "Tiller Reborn");
                 Shutdown();
                 return;
             }
 
             if (Store.LoadError.HasValue)
                 MessageBox.Show(Loc.F("LoadError", Store.LoadError.Value.Message, Store.LoadError.Value.Backup),
-                    "Tiller", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    "Tiller Reborn", MessageBoxButton.OK, MessageBoxImage.Warning);
 
             Wpf.Ui.Appearance.ApplicationThemeManager.ApplySystemTheme(); // light/dark like Windows
             main = new MainWindow(this);
@@ -61,10 +73,11 @@ namespace TillerApp
             dial.AutoHidden += () => mode = DialMode.Closed;
 
             // Notification area icon
-            iconIdle = MakeIcon(Drawing.Color.FromArgb(150, 150, 160));
-            iconRunning = MakeIcon(Drawing.Color.FromArgb(46, 204, 113));
-            tray = new Forms.NotifyIcon { Icon = iconIdle, Text = "Tiller", Visible = true };
+            iconIdle = LoadIcon("TillerReborn.ico");
+            iconRunning = LoadIcon("TillerRebornRunning.ico"); // green LED while a timer runs
+            tray = new Forms.NotifyIcon { Icon = iconIdle, Text = "Tiller Reborn", Visible = true };
             tray.MouseClick += (s, a) => { if (a.Button == Forms.MouseButtons.Left) ShowMain(); };
+            tray.BalloonTipClicked += (s, a) => ShowSettings();
             BuildTrayMenu();
 
             // Tiller
@@ -79,6 +92,19 @@ namespace TillerApp
             tick.Tick += (s, a) => Tick();
             tick.Start();
 
+            // Updates: first check shortly after startup, then every 6 hours
+            var firstCheck = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+            firstCheck.Tick += (s, a) =>
+            {
+                firstCheck.Stop();
+                Updater.CleanUp(); // the previous exe is gone by now
+                CheckForUpdates(false);
+            };
+            firstCheck.Start();
+            updateTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(6) };
+            updateTimer.Tick += (s, a) => CheckForUpdates(false);
+            updateTimer.Start();
+
             RefreshAll();
             // started from "Start with Windows": stay in the notification area
             if (!e.Args.Contains("--minimized")) main.Show();
@@ -88,6 +114,7 @@ namespace TillerApp
         {
             device?.Dispose();
             if (tray != null) { tray.Visible = false; tray.Dispose(); }
+            if (ownsMutex) { try { singleInstance.ReleaseMutex(); } catch { } }
             base.OnExit(e);
         }
 
@@ -96,6 +123,8 @@ namespace TillerApp
             var old = tray.ContextMenuStrip;
             var menu = new Forms.ContextMenuStrip();
             menu.Items.Add(Loc.T("TrayOpen"), null, (s, a) => ShowMain());
+            if (UpdateAvailable != null)
+                menu.Items.Add(Loc.F("TrayUpdateFmt", UpdateAvailable.Version.ToString(3)), null, (s, a) => ShowSettings());
             stopItem = menu.Items.Add(Loc.T("TrayStop"), null, (s, a) => StopTimer());
             menu.Items.Add(new Forms.ToolStripSeparator());
             menu.Items.Add(Loc.T("TrayQuit"), null, (s, a) => Quit());
@@ -332,9 +361,89 @@ namespace TillerApp
             var r = Store.Running;
             tray.Icon = r != null ? iconRunning : iconIdle;
             stopItem.Enabled = r != null;
-            string text = "Tiller";
+            string text = "Tiller Reborn";
             if (r != null) text = $"▶ {Store.Find(r.ProjectId)?.Name} {Fmt.Clock(DateTime.Now - r.Start)}";
             tray.Text = text.Length > 63 ? text.Substring(0, 63) : text;
+        }
+
+        // ------------------------------------------------------------ updates
+
+        public void SetCheckUpdates(bool on)
+        {
+            Store.Data.Settings.CheckUpdates = on;
+            Store.Save();
+            if (on) CheckForUpdates(false);
+        }
+
+        /// <summary>manual = clicked by the user: shows progress and errors, ignores the automatic setting.</summary>
+        public async void CheckForUpdates(bool manual)
+        {
+            if (UpdateState == UpdateState.Checking || UpdateState == UpdateState.Downloading) return;
+            if (!manual && (!Store.Data.Settings.CheckUpdates || Updater.IsDevBuild)) return;
+
+            var before = UpdateState;
+            if (manual) { UpdateState = UpdateState.Checking; main.RefreshUpdate(); }
+            try
+            {
+                UpdateAvailable = await Updater.CheckAsync();
+                UpdateState = UpdateAvailable != null ? UpdateState.Available : UpdateState.UpToDate;
+            }
+            catch (Exception ex)
+            {
+                // a failed automatic check (offline…) stays silent
+                if (manual) { UpdateState = UpdateState.Failed; UpdateError = Loc.F("UpdCheckFailedFmt", ex.Message); }
+                else UpdateState = before;
+            }
+            main.RefreshUpdate();
+            BuildTrayMenu();
+
+            // tell once per version, in the notification area
+            var v = UpdateAvailable?.Version.ToString(3);
+            if (v != null && v != notifiedVersion && !manual)
+            {
+                notifiedVersion = v;
+                tray.ShowBalloonTip(10000, Loc.F("UpdBalloonTitleFmt", v), Loc.T("UpdBalloonText"), Forms.ToolTipIcon.Info);
+            }
+        }
+
+        public async void InstallUpdate()
+        {
+            var info = UpdateAvailable;
+            if (info == null || UpdateState == UpdateState.Downloading) return;
+            if (!Updater.CanSelfUpdate || info.AssetUrl == null)
+            {
+                OpenUrl(info.PageUrl ?? Updater.ReleasesUrl);
+                return;
+            }
+
+            UpdateState = UpdateState.Downloading;
+            UpdateProgress = 0;
+            main.RefreshUpdate();
+            var progress = new Progress<double>(p => { UpdateProgress = p; main.RefreshUpdate(); });
+            try
+            {
+                Store.Save(); // a running timer is kept and resumed by the new version
+                await Updater.InstallAsync(info, !main.IsVisible, progress);
+                Quit();
+            }
+            catch (Exception ex)
+            {
+                UpdateState = UpdateState.Failed;
+                UpdateError = Loc.F("UpdFailedFmt", ex.Message);
+                main.RefreshUpdate();
+            }
+        }
+
+        public static void OpenUrl(string url)
+        {
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
+            catch { }
+        }
+
+        void ShowSettings()
+        {
+            ShowMain();
+            main.ShowPage("settings");
         }
 
         void ShowMain()
@@ -351,21 +460,12 @@ namespace TillerApp
             Shutdown();
         }
 
-        static Drawing.Icon MakeIcon(Drawing.Color center)
+        /// <summary>Icon from Assets/, at the size Windows uses in the notification area.</summary>
+        static Drawing.Icon LoadIcon(string file)
         {
-            using (var bmp = new Drawing.Bitmap(32, 32))
-            {
-                using (var g = Drawing.Graphics.FromImage(bmp))
-                using (var ring = new Drawing.SolidBrush(Drawing.Color.FromArgb(70, 70, 80)))
-                using (var dot = new Drawing.SolidBrush(center))
-                {
-                    g.SmoothingMode = Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                    g.Clear(Drawing.Color.Transparent);
-                    g.FillEllipse(ring, 1, 1, 30, 30);
-                    g.FillEllipse(dot, 9, 9, 14, 14);
-                }
-                return Drawing.Icon.FromHandle(bmp.GetHicon());
-            }
+            var res = GetResourceStream(new Uri("pack://application:,,,/Assets/" + file));
+            using (var s = res.Stream)
+                return new Drawing.Icon(s, Forms.SystemInformation.SmallIconSize);
         }
     }
 }

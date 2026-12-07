@@ -1,7 +1,7 @@
 # Tiller Reborn: Windows app
 
 ## Build (once)
-1. Install the .NET 8 SDK: `winget install Microsoft.DotNet.SDK.8`
+1. Install the .NET 10 SDK: `winget install Microsoft.DotNet.SDK.10`
 2. Double-click `build.bat`
    (or `dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish`)
 3. The app is `publish\Tiller.exe`

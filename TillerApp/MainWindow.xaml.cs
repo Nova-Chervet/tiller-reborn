@@ -462,8 +462,55 @@ namespace TillerApp
             RotationValue.Text = Loc.F("PerTurnFmt", st.StepsPerTurn);
             MinEntryValue.Text = st.MinEntrySeconds == 0 ? Loc.T("Off") : Loc.F("SecondsFmt", st.MinEntrySeconds);
             try { StartupToggle.IsChecked = StartupHelper.IsEnabled(); } catch { }
+            AutoUpdateToggle.IsChecked = st.CheckUpdates;
             refreshing = false;
+            RefreshUpdate();
         }
+
+        public void RefreshUpdate()
+        {
+            var info = app.UpdateAvailable;
+            string v = info?.Version.ToString(3);
+            UpdateStatusText.Text = app.UpdateState switch
+            {
+                UpdateState.Checking => Loc.T("UpdChecking"),
+                UpdateState.UpToDate => Loc.T("UpdUpToDate"),
+                UpdateState.Available => Loc.F("UpdAvailableFmt", v),
+                UpdateState.Downloading => Loc.F("UpdDownloadingFmt", v, (int)(app.UpdateProgress * 100)),
+                UpdateState.Failed => app.UpdateError,
+                _ => Loc.T(Updater.IsDevBuild ? "UpdDevBuild" : "UpdNotChecked"),
+            };
+
+            bool busy = app.UpdateState == UpdateState.Checking || app.UpdateState == UpdateState.Downloading;
+            UpdateButton.IsEnabled = !busy;
+            UpdateButton.Content = info == null ? Loc.T("UpdCheck")
+                : Loc.T(Updater.CanSelfUpdate && info.AssetUrl != null ? "UpdInstall" : "UpdOpenPage");
+            UpdateButton.Appearance = info != null ? UiControls.ControlAppearance.Primary : UiControls.ControlAppearance.Secondary;
+            ReleaseNotesButton.Visibility = info != null ? Visibility.Visible : Visibility.Collapsed;
+            UpdateProgressBar.Visibility = app.UpdateState == UpdateState.Downloading ? Visibility.Visible : Visibility.Collapsed;
+            UpdateProgressBar.Value = app.UpdateProgress;
+        }
+
+        public void ShowPage(string tag)
+        {
+            foreach (var o in NavList.Items)
+                if (o is ListBoxItem item && (string)item.Tag == tag) { NavList.SelectedItem = item; break; }
+        }
+
+        void AutoUpdateToggle_Changed(object sender, RoutedEventArgs e)
+        {
+            if (refreshing) return;
+            app.SetCheckUpdates(AutoUpdateToggle.IsChecked == true);
+        }
+
+        void UpdateButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (app.UpdateAvailable != null) app.InstallUpdate();
+            else app.CheckForUpdates(true);
+        }
+
+        void ReleaseNotes_Click(object sender, RoutedEventArgs e) =>
+            App.OpenUrl(app.UpdateAvailable?.PageUrl ?? Updater.ReleasesUrl);
 
         void Language_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
