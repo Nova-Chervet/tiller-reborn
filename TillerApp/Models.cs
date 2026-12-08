@@ -46,8 +46,22 @@ namespace TillerApp
         public string ProjectId { get; set; }
         public DateTime Start { get; set; }
         public DateTime? End { get; set; }
+        /// <summary>Short comment on what the time was for (max NoteMax characters), or null.</summary>
+        public string Note { get; set; }
         /// <summary>UTC time of the last change, for sync ("last change wins").</summary>
         public DateTime? Updated { get; set; }
+
+        /// <summary>Same limit as the website and the server.</summary>
+        public const int NoteMax = 50;
+
+        /// <summary>Trimmed, single spaces, cut to NoteMax; empty -> null.</summary>
+        public static string CleanNote(string note)
+        {
+            if (note == null) return null;
+            note = string.Join(" ", note.Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
+            if (note.Length > NoteMax) note = note.Substring(0, NoteMax);
+            return note.Length == 0 ? null : note;
+        }
     }
 
     /// <summary>Something deleted here that the server must hear about. Kept until the next successful sync.</summary>
@@ -389,6 +403,19 @@ namespace TillerApp
             }
             Commit();
             return r;
+        }
+
+        /// <summary>Sets the comment of an entry. Returns false if nothing changed.</summary>
+        public bool SetEntryNote(string id, string note)
+        {
+            var e = Data.Entries.FirstOrDefault(x => x.Id == id);
+            if (e == null) return false;
+            note = TimeEntry.CleanNote(note);
+            if (note == e.Note) return false;
+            e.Note = note;
+            e.Updated = Stamp();
+            Commit();
+            return true;
         }
 
         public void DeleteEntry(string id)

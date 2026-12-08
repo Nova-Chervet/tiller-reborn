@@ -154,6 +154,7 @@
                                             <Grid Margin="10,8">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="22"/>
+                                                    <ColumnDefinition Width="Auto" MaxWidth="260"/>
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                     <ColumnDefinition Width="110"/>
@@ -162,9 +163,17 @@
                                                          HorizontalAlignment="Left" VerticalAlignment="Center"/>
                                                 <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="14"
                                                            TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                                <TextBlock Grid.Column="2" Text="{Binding RangeText}" Opacity="0.6"
+                                                <!-- comment, same behaviour as in the Projects page -->
+                                                <ui:TextBox Grid.Column="2" Text="{Binding Note, Mode=OneTime}" Tag="{Binding Id}" MaxLength="50"
+                                                            PlaceholderText="{Binding [NotePlaceholder], Source={x:Static local:Loc.Instance}}"
+                                                            ClearButtonEnabled="False" FontSize="13" Padding="8,3" MinHeight="28"
+                                                            VerticalAlignment="Center" MaxWidth="340" HorizontalAlignment="Stretch"
+                                                            Margin="12,0,0,0"
+                                                            GotKeyboardFocus="Note_GotFocus" LostKeyboardFocus="Note_LostFocus"
+                                                            PreviewKeyDown="Note_KeyDown"/>
+                                                <TextBlock Grid.Column="3" Text="{Binding RangeText}" Opacity="0.6"
                                                            VerticalAlignment="Center" Margin="12,0"/>
-                                                <TextBlock Grid.Column="3" Text="{Binding DurationText}" FontWeight="SemiBold"
+                                                <TextBlock Grid.Column="4" Text="{Binding DurationText}" FontWeight="SemiBold"
                                                            HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                             </Grid>
                                         </DataTemplate>
@@ -282,16 +291,23 @@
                                                         <ColumnDefinition Width="40"/>
                                                     </Grid.ColumnDefinitions>
                                                     <TextBlock Grid.Column="0" Text="{Binding Date}" VerticalAlignment="Center"/>
-                                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                                        <Ellipse Width="8" Height="8" Fill="{Binding ProjectBrush}"
+                                                    <DockPanel Grid.Column="1" VerticalAlignment="Center" LastChildFill="True">
+                                                        <Ellipse DockPanel.Dock="Left" Width="8" Height="8" Fill="{Binding ProjectBrush}"
                                                                  VerticalAlignment="Center" Margin="0,0,7,0"
                                                                  Visibility="{Binding ProjectVisibility}"/>
-                                                        <TextBlock Text="{Binding ProjectName}" Margin="0,0,14,0"
+                                                        <TextBlock DockPanel.Dock="Left" Text="{Binding ProjectName}" Margin="0,0,10,0"
                                                                    VerticalAlignment="Center"
                                                                    Visibility="{Binding ProjectVisibility}"/>
-                                                        <TextBlock Text="{Binding RangeText}" Opacity="0.6"
-                                                                   VerticalAlignment="Center"/>
-                                                    </StackPanel>
+                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding RangeText}" Opacity="0.6"
+                                                                   VerticalAlignment="Center" Margin="12,0,0,0"/>
+                                                        <!-- comment: saved when leaving the field or on Enter; Escape cancels -->
+                                                        <ui:TextBox Text="{Binding Note, Mode=OneTime}" Tag="{Binding Id}" MaxLength="50"
+                                                                    PlaceholderText="{Binding [NotePlaceholder], Source={x:Static local:Loc.Instance}}"
+                                                                    ClearButtonEnabled="False" FontSize="13" Padding="8,3" MinHeight="28"
+                                                                    VerticalAlignment="Center" MaxWidth="340" HorizontalAlignment="Stretch"
+                                                                    GotKeyboardFocus="Note_GotFocus" LostKeyboardFocus="Note_LostFocus"
+                                                                    PreviewKeyDown="Note_KeyDown"/>
+                                                    </DockPanel>
                                                     <TextBlock Grid.Column="2" Text="{Binding DurationText}" FontWeight="SemiBold"
                                                                VerticalAlignment="Center" Margin="12,0"/>
                                                     <ui:Button Grid.Column="3" Icon="{ui:SymbolIcon Delete20}" Appearance="Transparent"

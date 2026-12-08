@@ -32,6 +32,7 @@ namespace TillerApp
         public string ProjectId { get; set; }
         public string Start { get; set; }
         public string End { get; set; }
+        public string Note { get; set; }
         public string Updated { get; set; }
         public bool Deleted { get; set; }
     }
@@ -219,6 +220,7 @@ namespace TillerApp
             ProjectId = e.ProjectId,
             Start = SyncClient.ToWire(e.Start),
             End = SyncClient.ToWire(e.End),
+            Note = e.Note ?? "", // "" = no comment (null would mean an old client: the server keeps its own)
             Updated = SyncClient.ToWire(e.Updated),
         };
 
@@ -339,6 +341,7 @@ namespace TillerApp
                 local.ProjectId = re.ProjectId;
                 local.Start = start.Value.ToLocalTime();
                 local.End = SyncClient.FromWire(re.End)?.ToLocalTime();
+                local.Note = TimeEntry.CleanNote(re.Note);
                 local.Updated = updated;
                 changed = true;
             }

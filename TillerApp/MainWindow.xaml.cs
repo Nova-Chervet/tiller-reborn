@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Threading;
@@ -38,6 +39,8 @@ namespace TillerApp
         public string ProjectName { get; set; }
         public Brush ProjectBrush { get; set; }
         public Visibility ProjectVisibility { get; set; }
+        /// <summary>Comment of the entry (editable in the list).</summary>
+        public string Note { get; set; }
     }
 
     public class ChipRow
@@ -50,6 +53,8 @@ namespace TillerApp
 
     public class TodayRow
     {
+        public string Id { get; set; }
+        public string Note { get; set; }
         public string Name { get; set; }
         public Brush Brush { get; set; }
         public string RangeText { get; set; }
@@ -197,8 +202,14 @@ namespace TillerApp
             RefreshEntries();
         }
 
+        // A comment is being typed: the entries list is not rebuilt meanwhile (that would drop the text);
+        // it is refreshed when the field is left.
+        bool editingNote, entriesStale;
+
         void RefreshEntries()
         {
+            if (editingNote) { entriesStale = true; return; }
+            entriesStale = false;
             var p = app.Store.Find(SelectedProjectId);
             if (p == null)
             {
@@ -237,6 +248,7 @@ namespace TillerApp
                 Date = e.Start.ToString("ddd dd MMM yyyy", Loc.Culture),
                 RangeText = e.Start.ToString("HH:mm") + "  →  " + (e.End.HasValue ? e.End.Value.ToString("HH:mm") : Loc.T("RunningShort")),
                 DurationText = Fmt.Long((e.End ?? DateTime.Now) - e.Start),
+                Note = e.Note,
                 DeleteVisibility = e.End.HasValue ? Visibility.Visible : Visibility.Hidden
             }).ToList();
         }
@@ -256,6 +268,7 @@ namespace TillerApp
             }).ToList();
             NoProjectsHome.Visibility = projects.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
+            if (editingNote) { entriesStale = true; return; } // a comment is being typed in this list
             var today = DateTime.Today;
             var rows = app.Store.Data.Entries
                 .Where(e => (e.End ?? DateTime.Now) > today)
@@ -265,6 +278,8 @@ namespace TillerApp
                     var p = app.Store.Find(e.ProjectId);
                     return new TodayRow
                     {
+                        Id = e.Id,
+                        Note = e.Note,
                         Name = app.Store.FullName(p) ?? "?",
                         Brush = Ui.BrushOf(p?.Color),
                         RangeText = e.Start.ToString("HH:mm") + "  →  " + (e.End.HasValue ? e.End.Value.ToString("HH:mm") : Loc.T("RunningShort")),
@@ -917,6 +932,39 @@ namespace TillerApp
             app.Store.DeleteProject(p.Id);
             ProjectsList.SelectedItem = null;
             app.RefreshAll();
+        }
+
+        // ------------------------------------------------------------ entry comments
+
+        string noteBefore; // text when the field got focus, for Escape
+
+        void Note_GotFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            editingNote = true;
+            noteBefore = (sender as TextBox)?.Text ?? "";
+        }
+
+        void Note_LostFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            editingNote = false;
+            if (sender is TextBox tb && tb.Tag is string id && app.Store.SetEntryNote(id, tb.Text))
+                app.RefreshAll(); // saved and synced (Store.Commit)
+            else if (entriesStale)
+            {
+                RefreshEntries();
+                RefreshHome();
+            }
+        }
+
+        void Note_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (!(sender is TextBox tb)) return;
+            if (e.Key == Key.Escape) tb.Text = noteBefore ?? ""; // cancel
+            if (e.Key == Key.Enter || e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                Keyboard.ClearFocus(); // -> Note_LostFocus saves
+            }
         }
 
         async void DeleteEntry_Click(object sender, RoutedEventArgs e)

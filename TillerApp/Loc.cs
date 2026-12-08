@@ -116,6 +116,7 @@ namespace TillerApp
             ["WeekdayTipFmt"] = ("{0}: {1} in total · {2} on average", "{0} : {1} au total · {2} en moyenne"),
             ["DayTipFmt"] = ("{0}: {1}", "{0} : {1}"),
             ["EditProject"] = ("Edit project", "Modifier le projet"),
+            ["NotePlaceholder"] = ("Comment", "Commentaire"),
             ["MoveUp"] = ("Move up", "Monter"),
             ["MoveDown"] = ("Move down", "Descendre"),
             ["Save"] = ("Save", "Enregistrer"),
