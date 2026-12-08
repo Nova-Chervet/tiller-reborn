@@ -48,6 +48,9 @@ Windows 10/11 desktop app, C# / .NET 10, WPF with [WPF-UI](https://github.com/le
 - **Turn the Tiller**: an on-screen dial opens to pick a project. **Tap** to start, tap again to stop;
   the LED is on while a timer runs. A folder shows as a ring: tap it to open its projects, and
   **↩ Back** returns to the top level. The dial opens straight inside the folder of the current project.
+- **Double tap** a project or a folder for quick insights, like the original app: time on it today and
+  this week against your total, a timeline of the day, a bar per day and its share of your week.
+  With the dial closed, a double tap shows them for the current project. Any gesture goes back.
 - **⚙ Settings** in the dial: adjust rotation sensitivity and the minimum entry length
   (shorter entries are discarded) with the Tiller itself, or open the app window.
 - Lives in the notification area; reconnects automatically when the Tiller is unplugged;

@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shapes;
@@ -26,6 +28,22 @@ namespace TillerApp
         public bool Folder { get; set; }
     }
 
+    /// <summary>Figures for the quick insights of a project (double tap on the dial).</summary>
+    public class DialInsights
+    {
+        public string Name;
+        public Brush Brush;
+        /// <summary>Midnight of today.</summary>
+        public DateTime Day;
+        /// <summary>0 = Monday … 6 = Sunday.</summary>
+        public int TodayIndex;
+        /// <summary>Seconds on the project (Mine) and on all projects (All).</summary>
+        public double TodayMine, TodayAll, WeekMine, WeekAll;
+        public double[] DayMine = new double[7], DayAll = new double[7];
+        /// <summary>Today's entries, clipped to today; Mine = on this project.</summary>
+        public List<(DateTime Start, DateTime End, bool Mine)> Segments = new List<(DateTime, DateTime, bool)>();
+    }
+
     /// <summary>Dial shown in the middle of the screen when the Tiller is turned.</summary>
     public class DialWindow : Window
     {
@@ -38,6 +56,7 @@ namespace TillerApp
         static readonly Brush Green = new SolidColorBrush(Color.FromArgb(255, 46, 204, 113));
         static readonly Brush White = Brushes.White;
         static readonly Brush Grey = new SolidColorBrush(Color.FromArgb(255, 160, 160, 172));
+        static readonly Brush Track = new SolidColorBrush(Color.FromArgb(255, 58, 58, 68));
 
         readonly Canvas canvas;
         readonly DispatcherTimer hideTimer;
@@ -149,6 +168,72 @@ namespace TillerApp
             AddText(title, 26, White, S / 2 - 40, FontWeights.SemiBold);
             AddText(subtitle, 16, Grey, S / 2 + 6, FontWeights.Normal);
             ShowFor(2.5);
+        }
+
+        /// <summary>
+        /// Quick insights, like the original app: today and this week, time on the project
+        /// against time on everything, a timeline of the day and a bar per day of the week.
+        /// </summary>
+        public void ShowInsights(DialInsights d, double seconds = 10)
+        {
+            showingSelection = false;
+            DrawBase();
+            var brush = d.Brush ?? Accent;
+            const double W = 220, L = (S - W) / 2;
+
+            AddText(d.Name, 22, White, 48, FontWeights.SemiBold);
+
+            // Today
+            AddText(Loc.T("Today").ToUpper(Loc.Culture), 11, Grey, 86, FontWeights.SemiBold);
+            AddPair(d.TodayMine, d.TodayAll, brush, 100);
+
+            // timeline of the day: 8:00-18:00, widened to the entries outside these hours
+            int h0 = 8, h1 = 18;
+            foreach (var sg in d.Segments)
+            {
+                h0 = Math.Min(h0, sg.Start.Hour);
+                h1 = Math.Max(h1, (int)Math.Ceiling((sg.End - d.Day).TotalHours));
+            }
+            h1 = Math.Min(h1, 24);
+            double from = h0 * 3600.0, span = (h1 - h0) * 3600.0;
+            AddRect(L, 136, W, 4, Track);
+            foreach (var sg in d.Segments.OrderBy(s => s.Mine)) // the project's segments on top
+            {
+                double x0 = L + W * ((sg.Start - d.Day).TotalSeconds - from) / span;
+                double x1 = L + W * ((sg.End - d.Day).TotalSeconds - from) / span;
+                AddRect(x0, sg.Mine ? 134 : 135, Math.Max(2, x1 - x0), sg.Mine ? 8 : 6, sg.Mine ? brush : DotIdle);
+            }
+            AddLabel($"{h0}:00", 10, Grey, L, 145, 60, TextAlignment.Left);
+            AddLabel($"{(h0 + h1) / 2}:00", 10, Grey, S / 2 - 30, 145, 60, TextAlignment.Center);
+            AddLabel($"{h1}:00", 10, Grey, L + W - 60, 145, 60, TextAlignment.Right);
+
+            // This week: one bar per day, the project's share in its colour
+            AddText(Loc.T("ThisWeek").ToUpper(Loc.Culture), 11, Grey, 166, FontWeights.SemiBold);
+            AddPair(d.WeekMine, d.WeekAll, brush, 180);
+            double max = Math.Max(1, d.DayAll.Max());
+            const double baseY = 262, maxH = 44, bw = 14;
+            double slot = W / 7;
+            var dayNames = Loc.Culture.DateTimeFormat.AbbreviatedDayNames;
+            for (int k = 0; k < 7; k++)
+            {
+                double cx = L + slot * (k + 0.5);
+                double ha = Math.Max(2, d.DayAll[k] / max * maxH);
+                AddRect(cx - bw / 2, baseY - ha, bw, ha, Track);
+                if (d.DayMine[k] > 0)
+                {
+                    double hm = Math.Max(2, d.DayMine[k] / max * maxH);
+                    AddRect(cx - bw / 2, baseY - hm, bw, hm, brush);
+                }
+                string name = dayNames[(k + 1) % 7].TrimEnd('.');
+                if (name.Length > 2) name = name.Substring(0, 2);
+                AddLabel(name, 10, k == d.TodayIndex ? White : Grey, cx - 15, 265, 30, TextAlignment.Center);
+            }
+
+            AddText(d.WeekAll > 0
+                    ? Loc.F("InsightShareFmt", (int)Math.Round(100 * d.WeekMine / d.WeekAll))
+                    : Loc.T("InsightNothingWeek"),
+                13, Accent, 288, FontWeights.Normal);
+            ShowFor(seconds);
         }
 
         // ------------------------------------------------------------ drawing
@@ -280,6 +365,50 @@ namespace TillerApp
             g.Figures.Add(fig);
             g.Freeze();
             return g;
+        }
+
+        /// <summary>"2 h 05  /  5 h 10": time on the project in its colour, total in grey.</summary>
+        void AddPair(double mine, double all, Brush brush, double top)
+        {
+            const double w = 250;
+            var tb = new TextBlock
+            {
+                FontFamily = new FontFamily("Segoe UI"),
+                TextAlignment = TextAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Width = w
+            };
+            tb.Inlines.Add(new Run(Fmt.Short(TimeSpan.FromSeconds(mine)))
+                { Foreground = brush, FontSize = 22, FontWeight = FontWeights.SemiBold });
+            tb.Inlines.Add(new Run("  /  " + Fmt.Short(TimeSpan.FromSeconds(all)))
+                { Foreground = Grey, FontSize = 15 });
+            Canvas.SetLeft(tb, (S - w) / 2);
+            Canvas.SetTop(tb, top);
+            canvas.Children.Add(tb);
+        }
+
+        void AddRect(double left, double top, double width, double height, Brush brush)
+        {
+            var r = new Rectangle { Width = width, Height = height, Fill = brush, RadiusX = 2, RadiusY = 2 };
+            Canvas.SetLeft(r, left);
+            Canvas.SetTop(r, top);
+            canvas.Children.Add(r);
+        }
+
+        void AddLabel(string text, double size, Brush brush, double left, double top, double width, TextAlignment align)
+        {
+            var tb = new TextBlock
+            {
+                Text = text,
+                FontSize = size,
+                FontFamily = new FontFamily("Segoe UI"),
+                Foreground = brush,
+                TextAlignment = align,
+                Width = width
+            };
+            Canvas.SetLeft(tb, left);
+            Canvas.SetTop(tb, top);
+            canvas.Children.Add(tb);
         }
 
         void AddText(string text, double size, Brush brush, double top, FontWeight weight)

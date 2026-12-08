@@ -10,6 +10,8 @@ Commandes (tape puis Entrée) :
                         ESPACE = repère (la LED vient de changer), q = arrêter le balayage
     pas 0.3          -> durée de chaque valeur pendant un balayage (secondes, défaut 0.3)
     step 1           -> incrément du balayage (défaut 1 ; 16 pour aller vite)
+    prefix 30 01     -> envoyé avant chaque valeur du balayage (prefix off pour enlever)
+    range 00 ff      -> plage du balayage (hexa)
     note <texte>     -> ajoute une note dans le journal
     quit             -> quitter
 Tout est enregistré dans tiller_explore_log.csv.
@@ -54,6 +56,8 @@ def main():
     dev = open_dev()
     base = [0x30, 0xFF] + [0] * (N - 2)
     pas, step = 0.3, 1
+    prefix = None           # sent before each sweep value (e.g. 30 01 to switch the LED on)
+    lo, hi = 0, 255         # sweep range
     f = open(os.path.join(HERE, "tiller_explore_log.csv"), "a", newline="")
     log = csv.writer(f, delimiter=";")
 
@@ -82,6 +86,12 @@ def main():
             elif cmd == "base":
                 base = parse(parts[1:])
                 print(f"   Modèle : {hx(base)}")
+            elif cmd == "prefix":
+                prefix = None if len(parts) == 1 or parts[1].lower() == "off" else parse(parts[1:])
+                print(f"   Préfixe : {hx(prefix) if prefix else 'aucun'}")
+            elif cmd == "range":
+                lo, hi = int(parts[1], 16), int(parts[2], 16)
+                print(f"   Plage : 0x{lo:02x} à 0x{hi:02x}")
             elif cmd == "pas":
                 pas = float(parts[1])
             elif cmd == "step":
@@ -95,9 +105,12 @@ def main():
                 while msvcrt.kbhit():
                     msvcrt.getwch()
                 marks = []
-                for v in range(0, 256, step):
+                for v in range(lo, hi + 1, step):
                     p = list(base)
                     p[pos] = v
+                    if prefix:
+                        send(prefix, quiet=True)
+                        time.sleep(0.05)
                     send(p, quiet=True)
                     print(f"\r   octet {pos} = {v:3d} (0x{v:02x})   {hx(p)}   ", end="", flush=True)
                     t0 = time.perf_counter()

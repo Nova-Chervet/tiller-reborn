@@ -47,8 +47,9 @@ namespace TillerApp
         public UpdateInfo UpdateAvailable { get; private set; }
         public double UpdateProgress { get; private set; }
         public string UpdateError { get; private set; }
-        // Dial state machine: closed -> project ring -> settings menu -> value editor
-        enum DialMode { Closed, Projects, SettingsMenu, EditValue }
+        // Dial state machine: closed -> project ring -> settings menu -> value editor;
+        // a double tap on a project shows its insights
+        enum DialMode { Closed, Projects, SettingsMenu, EditValue, Insights }
         DialMode mode = DialMode.Closed;
         List<DialItem> dialItems = new List<DialItem>();
         int selIndex;
@@ -56,6 +57,16 @@ namespace TillerApp
         string dialFolderId;
         string editKey;
         int editValue;
+
+        // Double tap: where a double tap means something, a tap waits a moment for a second one
+        /// <summary>Extra time, on top of the tap duration, to make the second tap of a double tap.</summary>
+        const int DoubleTapGapMs = 300;
+        DispatcherTimer tapTimer;
+        bool tapPending;
+        DialMode tapMode;
+        string insightsId;
+        /// <summary>Where the insights were opened from (Projects or Closed).</summary>
+        DialMode insightsFrom;
 
         const string SettingsId = "__settings__";
         const string RotationId = "__set_rotation__";
@@ -90,6 +101,8 @@ namespace TillerApp
             main = new MainWindow(this);
             dial = new DialWindow();
             dial.AutoHidden += () => mode = DialMode.Closed;
+            tapTimer = new DispatcherTimer();
+            tapTimer.Tick += (s, a) => FlushPendingTap();
 
             // Notification area icon
             iconIdle = LoadIcon("TillerReborn.ico");
@@ -342,6 +355,123 @@ namespace TillerApp
 
         void OnGesture(GestureKind g)
         {
+            if (g != GestureKind.Tap)
+            {
+                FlushPendingTap(); // a turn right after a tap: the tap counts as a single tap
+                HandleGesture(g);
+                return;
+            }
+
+            if (tapPending)
+            {
+                // second tap in time: quick insights on the item of the first tap
+                tapTimer.Stop();
+                tapPending = false;
+                ShowInsights(insightsId, tapMode);
+                return;
+            }
+
+            insightsId = DoubleTapTarget();
+            if (insightsId == null)
+            {
+                HandleGesture(g); // a double tap means nothing here: no waiting
+                return;
+            }
+            tapPending = true;
+            tapMode = mode;
+            tapTimer.Interval = TimeSpan.FromMilliseconds(Store.Data.Settings.TapMinMs + DoubleTapGapMs);
+            tapTimer.Start();
+        }
+
+        /// <summary>No second tap came (or the Tiller was turned): runs the waiting tap as a single tap.</summary>
+        void FlushPendingTap()
+        {
+            if (!tapPending) return;
+            tapTimer.Stop();
+            tapPending = false;
+            mode = tapMode; // the dial may have hidden itself while waiting
+            HandleGesture(GestureKind.Tap);
+        }
+
+        /// <summary>Project or folder whose insights a double tap would show here, or null.</summary>
+        string DoubleTapTarget()
+        {
+            if (mode == DialMode.Projects)
+            {
+                var item = dialItems[Math.Clamp(selIndex, 0, dialItems.Count - 1)];
+                return item.Id == SettingsId || item.Id == BackId ? null : item.Id;
+            }
+            if (mode == DialMode.Closed)
+            {
+                // same project as a single tap: the running one, else the last one
+                var p = Store.Find(Store.Running?.ProjectId ?? Store.Data.LastProjectId);
+                if (p == null || p.IsFolder) p = Store.Trackable.FirstOrDefault();
+                return p?.Id;
+            }
+            return null;
+        }
+
+        /// <summary>Today and this week for a project (or a folder and its projects), on the dial.</summary>
+        void ShowInsights(string id, DialMode from)
+        {
+            var p = Store.Find(id);
+            if (p == null) return;
+            var ids = new HashSet<string> { p.Id };
+            if (p.IsFolder) foreach (var c in Store.ChildrenOf(p.Id)) ids.Add(c.Id);
+
+            var now = DateTime.Now;
+            var weekStart = Stats.StartOfWeek(now);
+            var d = new DialInsights
+            {
+                Name = p.Name,
+                Brush = Ui.BrushOf(p.Color),
+                Day = now.Date,
+                TodayIndex = Stats.WeekdayIndex(now),
+            };
+            foreach (var c in Stats.Split(Store.Data.Entries, weekStart, weekStart.AddDays(7), now))
+            {
+                int k = (c.Day - weekStart).Days;
+                if (k < 0 || k > 6) continue;
+                d.DayAll[k] += c.Seconds;
+                if (ids.Contains(c.ProjectId)) d.DayMine[k] += c.Seconds;
+            }
+            d.TodayAll = d.DayAll[d.TodayIndex];
+            d.TodayMine = d.DayMine[d.TodayIndex];
+            d.WeekAll = d.DayAll.Sum();
+            d.WeekMine = d.DayMine.Sum();
+            foreach (var e in Store.Data.Entries)
+            {
+                var start = e.Start > d.Day ? e.Start : d.Day;
+                var end = e.End ?? now;
+                if (end > d.Day.AddDays(1)) end = d.Day.AddDays(1);
+                if (end > start) d.Segments.Add((start, end, ids.Contains(e.ProjectId)));
+            }
+
+            insightsFrom = from;
+            mode = DialMode.Insights;
+            dial.ShowInsights(d);
+        }
+
+        void HandleGesture(GestureKind g)
+        {
+            if (mode == DialMode.Insights)
+            {
+                // any gesture leaves the insights: back to the ring they were opened from;
+                // opened with the dial closed, a tap closes them and a turn opens the ring
+                if (insightsFrom == DialMode.Projects)
+                {
+                    mode = DialMode.Projects;
+                    ShowRing();
+                    return;
+                }
+                mode = DialMode.Closed;
+                if (g == GestureKind.Tap)
+                {
+                    dial.HideNow();
+                    return;
+                }
+            }
+
             var running = Store.Running;
             int dir = g == GestureKind.RotateNext ? 1 : -1;
 

@@ -178,6 +178,8 @@ namespace TillerApp
             ["Back"] = ("Back", "Retour"),
             ["TapToGoBack"] = ("Tap to go back", "Tape pour revenir"),
             ["EmptyFolder"] = ("Empty folder — add projects in the app", "Dossier vide — ajoute des projets dans l'app"),
+            ["InsightShareFmt"] = ("{0}% of your time this week", "{0} % de ton temps cette semaine"),
+            ["InsightNothingWeek"] = ("Nothing tracked this week", "Rien d'enregistré cette semaine"),
             ["FolderTotalFmt"] = ("{0} in total · {1} project(s) · {2} entries", "{0} au total · {1} projet(s) · {2} saisie(s)"),
             ["FolderCountFmt"] = ("{0} project(s)", "{0} projet(s)"),
             ["NoEntriesFolder"] = ("No time in this folder yet. Its total is the sum of its projects.",
