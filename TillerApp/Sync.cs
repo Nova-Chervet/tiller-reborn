@@ -6,6 +6,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 
 namespace TillerApp
@@ -19,6 +20,7 @@ namespace TillerApp
         public string Color { get; set; }
         public bool IsFolder { get; set; }
         public string ParentId { get; set; }
+        public int Position { get; set; }
         public string Created { get; set; }
         public string Updated { get; set; }
         public bool Deleted { get; set; }
@@ -34,11 +36,21 @@ namespace TillerApp
         public bool Deleted { get; set; }
     }
 
+    /// <summary>Account settings shared with the website (last write wins on Updated).</summary>
+    public class SyncSettings
+    {
+        public int MinEntrySeconds { get; set; }
+        public string Updated { get; set; }
+    }
+
     public class SyncRequest
     {
         public long Cursor { get; set; }
         public List<SyncProject> Projects { get; set; } = new List<SyncProject>();
         public List<SyncEntry> Entries { get; set; } = new List<SyncEntry>();
+        /// <summary>Only when changed here since the last sync; null is not sent.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public SyncSettings Settings { get; set; }
     }
 
     public class SyncResponse
@@ -47,6 +59,7 @@ namespace TillerApp
         public bool More { get; set; }
         public List<SyncProject> Projects { get; set; } = new List<SyncProject>();
         public List<SyncEntry> Entries { get; set; } = new List<SyncEntry>();
+        public SyncSettings Settings { get; set; }
     }
 
     public class AccountInfo
@@ -180,8 +193,11 @@ namespace TillerApp
 
         DateTime PushedUntil => Data.Sync.PushedUntil ?? DateTime.MinValue;
 
+        bool SettingsPending => Data.Settings.MinEntryUpdated != null && Data.Settings.MinEntryUpdated > PushedUntil;
+
         public bool HasPendingChanges =>
-            Data.Tombstones.Count > 0
+            SettingsPending
+            || Data.Tombstones.Count > 0
             || Data.Projects.Any(p => (p.Updated ?? DateTime.MaxValue) > PushedUntil)
             || Data.Entries.Any(e => (e.Updated ?? DateTime.MaxValue) > PushedUntil);
 
@@ -192,6 +208,7 @@ namespace TillerApp
             Color = p.Color,
             IsFolder = p.IsFolder,
             ParentId = p.IsFolder ? null : p.ParentId,
+            Position = p.Position,
             Created = p.Created.Year < 2000 ? null : SyncClient.ToWire(p.Created), // very old data may have none
             Updated = SyncClient.ToWire(p.Updated),
         };
@@ -224,6 +241,12 @@ namespace TillerApp
 
             // projects first: entries refer to them
             var batches = new List<SyncRequest> { new SyncRequest() };
+            if (SettingsPending)
+                batches[0].Settings = new SyncSettings
+                {
+                    MinEntrySeconds = Data.Settings.MinEntrySeconds,
+                    Updated = SyncClient.ToWire(Data.Settings.MinEntryUpdated),
+                };
             int count = 0;
             SyncRequest Current()
             {
@@ -238,8 +261,9 @@ namespace TillerApp
 
         /// <summary>Applies what the server sent: each record replaces ours only if it is more recent.
         /// Does not save: CompleteSync does, once everything is received.</summary>
-        public bool ApplyRemote(SyncResponse r)
+        public bool ApplyRemote(SyncResponse r, SyncSettings sent = null)
         {
+            ApplyRemoteSettings(r.Settings, sent);
             bool changed = false;
             var projectTombs = new Dictionary<string, Tombstone>();
             var entryTombs = new Dictionary<string, Tombstone>();
@@ -276,6 +300,7 @@ namespace TillerApp
                 local.Color = string.IsNullOrEmpty(rp.Color) ? Palette.Colors[0] : rp.Color;
                 local.IsFolder = rp.IsFolder;
                 local.ParentId = rp.IsFolder ? null : rp.ParentId;
+                local.Position = rp.Position;
                 local.Created = SyncClient.FromWire(rp.Created)?.ToLocalTime() ?? local.Created;
                 local.Updated = updated;
                 changed = true;
@@ -318,6 +343,21 @@ namespace TillerApp
                 changed = true;
             }
             return changed;
+        }
+
+        /// <summary>Takes the account's settings if they are more recent than ours (null = never set
+        /// on the account: ours stay and are sent once we change them). The answer to the request that
+        /// carried our change is taken as is, unless we changed it again meanwhile: the server caps dates
+        /// at its own clock, so a PC whose clock runs ahead would otherwise ignore the website's changes.</summary>
+        void ApplyRemoteSettings(SyncSettings rs, SyncSettings sent)
+        {
+            var updated = SyncClient.FromWire(rs?.Updated);
+            if (updated == null) return;
+            var st = Data.Settings;
+            bool answerToOurs = sent != null && SyncClient.ToWire(st.MinEntryUpdated) == sent.Updated;
+            if (!answerToOurs && st.MinEntryUpdated != null && st.MinEntryUpdated >= updated) return;
+            st.MinEntrySeconds = Math.Clamp(rs.MinEntrySeconds, 0, AppSettings.MaxMinEntrySeconds);
+            st.MinEntryUpdated = updated;
         }
 
         /// <summary>After a successful sync: remember what was sent and received, tidy up, save.</summary>

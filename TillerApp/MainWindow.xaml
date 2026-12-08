@@ -99,7 +99,7 @@
 
                 <!-- Timer (home) -->
                 <ScrollViewer x:Name="HomePage" VerticalScrollBarVisibility="Auto">
-                    <StackPanel Margin="0,0,8,0">
+                    <StackPanel Margin="0,0,20,0">
                         <TextBlock Text="{Binding [NavTimer], Source={x:Static local:Loc.Instance}}"
                                    Style="{StaticResource PageTitle}" Margin="2,0,0,18"/>
 
@@ -244,6 +244,12 @@
                                 <DockPanel x:Name="ProjectPanel" Visibility="Collapsed">
                                     <DockPanel DockPanel.Dock="Top" Margin="0,0,0,16">
                                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+                                            <ui:Button x:Name="MoveUpButton" Icon="{ui:SymbolIcon ArrowUp24}" Appearance="Transparent" Padding="8"
+                                                       ToolTip="{Binding [MoveUp], Source={x:Static local:Loc.Instance}}"
+                                                       Margin="0,0,4,0" Click="MoveUp_Click"/>
+                                            <ui:Button x:Name="MoveDownButton" Icon="{ui:SymbolIcon ArrowDown24}" Appearance="Transparent" Padding="8"
+                                                       ToolTip="{Binding [MoveDown], Source={x:Static local:Loc.Instance}}"
+                                                       Margin="0,0,4,0" Click="MoveDown_Click"/>
                                             <ui:Button Icon="{ui:SymbolIcon Edit24}" Appearance="Transparent" Padding="8"
                                                        ToolTip="{Binding [EditProject], Source={x:Static local:Loc.Instance}}"
                                                        Margin="0,0,4,0" Click="Edit_Click"/>
@@ -304,7 +310,7 @@
 
                 <!-- Statistics -->
                 <ScrollViewer x:Name="StatsPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
-                    <StackPanel Margin="0,0,8,0">
+                    <StackPanel Margin="0,0,20,0">
                         <DockPanel Margin="2,0,0,18">
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                                 <StackPanel x:Name="GroupButtons" Orientation="Horizontal" Margin="0,0,18,0">
@@ -361,7 +367,7 @@
 
                 <!-- Settings -->
                 <ScrollViewer x:Name="SettingsPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
-                    <StackPanel MaxWidth="780" HorizontalAlignment="Left" Margin="0,0,8,0">
+                    <StackPanel MaxWidth="780" HorizontalAlignment="Left" Margin="0,0,20,0">
                         <TextBlock Text="{Binding [Settings], Source={x:Static local:Loc.Instance}}"
                                    Style="{StaticResource PageTitle}" Margin="2,0,0,18"/>
 
@@ -371,6 +377,10 @@
                                           SelectionChanged="Language_SelectionChanged">
                                     <ComboBoxItem Content="English" Tag="en"/>
                                     <ComboBoxItem Content="Français" Tag="fr"/>
+                                    <ComboBoxItem Content="Deutsch" Tag="de"/>
+                                    <ComboBoxItem Content="Italiano" Tag="it"/>
+                                    <ComboBoxItem Content="Español" Tag="es"/>
+                                    <ComboBoxItem Content="Русский" Tag="ru"/>
                                 </ComboBox>
                                 <StackPanel>
                                     <TextBlock Text="{Binding [Language], Source={x:Static local:Loc.Instance}}"

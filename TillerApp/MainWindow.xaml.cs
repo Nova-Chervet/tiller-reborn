@@ -210,6 +210,8 @@ namespace TillerApp
             EmptyHint.Visibility = Visibility.Collapsed;
 
             bool folder = p.IsFolder;
+            MoveUpButton.IsEnabled = app.Store.CanMove(p.Id, -1);
+            MoveDownButton.IsEnabled = app.Store.CanMove(p.Id, +1);
             var entries = app.Store.EntriesFor(p.Id);
             ProjectTitle.Text = p.Name;
             ProjectColorDot.Fill = Ui.BrushOf(p.Color);
@@ -885,6 +887,18 @@ namespace TillerApp
             app.Store.UpdateProject(p.Id, name.Trim(), dialogColor);
             if (!p.IsFolder) app.Store.MoveProject(p.Id, dialogParent);
             pendingSelect = p.Id;
+            app.RefreshAll();
+        }
+
+        void MoveUp_Click(object sender, RoutedEventArgs e) => MoveSelected(-1);
+        void MoveDown_Click(object sender, RoutedEventArgs e) => MoveSelected(+1);
+
+        /// <summary>One place up or down among its siblings (folders move with their projects).</summary>
+        void MoveSelected(int dir)
+        {
+            var id = SelectedProjectId;
+            if (id == null || !app.Store.Reorder(id, dir)) return;
+            pendingSelect = id;
             app.RefreshAll();
         }
 

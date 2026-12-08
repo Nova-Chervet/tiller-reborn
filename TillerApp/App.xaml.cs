@@ -214,8 +214,9 @@ namespace TillerApp
         {
             var st = Store.Data.Settings;
             st.StepsPerTurn = Math.Clamp(stepsPerTurn, AppSettings.MinStepsPerTurn, AppSettings.MaxStepsPerTurn);
-            st.MinEntrySeconds = Math.Clamp(minEntrySeconds, 0, AppSettings.MaxMinEntrySeconds);
+            bool minEntryChanged = Store.SetMinEntrySeconds(minEntrySeconds);
             Store.Save();
+            if (minEntryChanged) ScheduleSync(); // the website uses the same value
             device.SetStepsPerTurn(st.StepsPerTurn);
             main.RefreshSettings();
         }
@@ -411,9 +412,9 @@ namespace TillerApp
                         Store.Data.Settings.StepsPerTurn = editValue;
                         device.SetStepsPerTurn(editValue);
                     }
-                    else
+                    else if (Store.SetMinEntrySeconds(editValue))
                     {
-                        Store.Data.Settings.MinEntrySeconds = editValue;
+                        ScheduleSync(); // the website uses the same value
                     }
                     Store.Save();
                     main.RefreshSettings();
@@ -474,6 +475,7 @@ namespace TillerApp
             main.RefreshSync();
 
             bool changed = false;
+            int minEntryBefore = Store.Data.Settings.MinEntrySeconds;
             var token = st.Token;
             try
             {
@@ -485,7 +487,7 @@ namespace TillerApp
                 {
                     batch.Cursor = cursor;
                     r = await SyncClient.SyncAsync(server, token, batch);
-                    changed |= Store.ApplyRemote(r);
+                    changed |= Store.ApplyRemote(r, batch.Settings);
                     cursor = r.Cursor;
                 }
                 while (r != null && r.More)
@@ -527,6 +529,7 @@ namespace TillerApp
                 device.SetLed(Store.Running != null); // a timer may have been started or stopped elsewhere
                 RefreshAll();
             }
+            if (Store.Data.Settings.MinEntrySeconds != minEntryBefore) main.RefreshSettings(); // changed on the website
             main.RefreshSync();
             if (syncAgain || (SyncError == null && Store.Data.Sync.SignedIn && Store.HasPendingChanges))
             {

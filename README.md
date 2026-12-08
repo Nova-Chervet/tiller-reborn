@@ -1,8 +1,17 @@
 <img src="TillerApp/Assets/TillerReborn.png" width="96" align="right" alt="Tiller Reborn icon">
 
+[![Build](https://github.com/Nova-Chervet/tiller-reborn/actions/workflows/build.yml/badge.svg)](https://github.com/Nova-Chervet/tiller-reborn/actions/workflows/build.yml)
+
 # Tiller Reborn
 
 A new companion app and a documented USB protocol for the **Tiller** time tracker.
+
+> 🌐 **Web app and sync: [tiller.novamisoft.ch](https://tiller.novamisoft.ch)**
+>
+> Sign in from the Windows app to sync your projects and times between several computers,
+> and track from any browser, even without the Tiller at hand: start and stop timers, manage
+> projects and folders, see your statistics. 30 days free, no card needed.
+> The Windows app itself stays free and works fully offline without an account.
 
 Tiller was a USB desktop time tracker designed by Joan, a digital product agency in Melbourne,
 launched on Kickstarter in 2017: a machined aluminium, touch-sensitive dial. You turn it to pick
@@ -15,7 +24,7 @@ This project brings it back to life.
 > Nova led the project: she decided to revive the device, ran every hands-on session with the
 > hardware (captures, turns, taps, watching the LED through the command sweeps, noticing the
 > disconnect/reconnect sequence on plug-in), defined what the app should do, chose the stack, the modern
-> UI and the bilingual interface, and tested every build on the real Tiller.
+> UI and the multilingual interface, and tested every build on the real Tiller.
 > Claude decoded the captures, wrote the reverse-engineering tools and the app code,
 > and iterated on them from her feedback.
 
@@ -32,7 +41,7 @@ Windows 10/11 desktop app, C# / .NET 10, WPF with [WPF-UI](https://github.com/le
 - **Statistics**: today / this week / this month / daily average / top project, time per project,
   time per day of the week (do you really work more on Thursdays?), and a day-by-day or month-by-month
   history, over 7 days, 30 days, 12 months or all time. Charts are coloured by project (or folder).
-- **Settings**: language (English / French), Tiller sensitivity, minimum entry length, start with Windows.
+- **Settings**: language (English, French, German, Italian, Spanish, Russian), Tiller sensitivity, minimum entry length, start with Windows.
 - **Updates**: the app checks GitHub for a new release at startup and every 6 hours, shows a notification,
   and updates itself in one click (download, SHA-256 check, restart; a running timer keeps running).
   Automatic checks can be turned off in Settings.

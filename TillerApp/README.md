@@ -14,7 +14,8 @@
 - The last entry of the dial, **⚙ Settings**, opens a settings menu driven entirely by the Tiller:
   turn to pick a setting, tap, turn to adjust the value, tap to save.
   - **Rotation**: sensitivity, as entries per full turn (4–20, default 10)
-  - **Minimum time**: entries shorter than this are not saved (0–60 s, default 5 s, 0 = off)
+  - **Minimum time**: entries shorter than this are not saved (0–60 s, default 5 s, 0 = off).
+    When signed in, it is synced with the account: the website uses (and can change) the same value.
   - **Open app** and **Close**
 - The LED is on while a timer is running.
 - Minimising or closing the window sends it to the notification area;

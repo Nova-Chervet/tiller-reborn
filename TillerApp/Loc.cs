@@ -1,16 +1,29 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
+using System.Linq;
 
 namespace TillerApp
 {
     /// <summary>
-    /// Tiny localisation helper (English default, French).
+    /// Tiny localisation helper: English (default and fallback), French, German, Italian, Spanish, Russian.
+    /// English and French are below; the other languages are in Loc.Translations.cs.
     /// XAML: Text="{Binding [Key], Source={x:Static local:Loc.Instance}}" updates live on language change.
     /// Code: Loc.T("Key") / Loc.F("Key", args).
     /// </summary>
-    public sealed class Loc : INotifyPropertyChanged
+    public sealed partial class Loc : INotifyPropertyChanged
     {
+        /// <summary>Languages offered (same as the website), each named in its own language.</summary>
+        public static readonly (string Code, string Name, string Culture)[] Languages =
+        {
+            ("en", "English", "en-GB"),
+            ("fr", "Français", "fr-CH"),
+            ("de", "Deutsch", "de-CH"),
+            ("it", "Italiano", "it-CH"),
+            ("es", "Español", "es-ES"),
+            ("ru", "Русский", "ru-RU"),
+        };
+
         public static Loc Instance { get; } = new Loc();
         public static string Lang { get; private set; } = "en";
         public static CultureInfo Culture { get; private set; } = new CultureInfo("en-GB");
@@ -103,6 +116,8 @@ namespace TillerApp
             ["WeekdayTipFmt"] = ("{0}: {1} in total · {2} on average", "{0} : {1} au total · {2} en moyenne"),
             ["DayTipFmt"] = ("{0}: {1}", "{0} : {1}"),
             ["EditProject"] = ("Edit project", "Modifier le projet"),
+            ["MoveUp"] = ("Move up", "Monter"),
+            ["MoveDown"] = ("Move down", "Descendre"),
             ["Save"] = ("Save", "Enregistrer"),
             ["Color"] = ("Colour", "Couleur"),
             ["SettingsTiller"] = ("Tiller", "Tiller"),
@@ -191,16 +206,23 @@ namespace TillerApp
 
         public string this[string key] => T(key);
 
-        public static string T(string key) =>
-            S.TryGetValue(key, out var v) ? (Lang == "fr" ? v.Fr : v.En) : key;
+        public static string T(string key)
+        {
+            if (!S.TryGetValue(key, out var v)) return key;
+            if (Lang == "en") return v.En;
+            if (Lang == "fr") return v.Fr;
+            return Extra.TryGetValue(Lang, out var texts) && texts.TryGetValue(key, out var text) ? text : v.En;
+        }
 
         public static string F(string key, params object[] args) =>
             string.Format(Culture, T(key), args);
 
         public static void SetLanguage(string lang)
         {
-            Lang = lang == "fr" ? "fr" : "en";
-            Culture = new CultureInfo(Lang == "fr" ? "fr-CH" : "en-GB");
+            var l = Languages.FirstOrDefault(x => x.Code == lang);
+            if (l.Code == null) l = Languages[0]; // unknown -> English
+            Lang = l.Code;
+            Culture = new CultureInfo(l.Culture);
             Instance.PropertyChanged?.Invoke(Instance, new PropertyChangedEventArgs("Item[]"));
         }
     }

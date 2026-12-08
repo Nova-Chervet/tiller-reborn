@@ -17,6 +17,9 @@ namespace TillerApp
         public bool IsFolder { get; set; }
         /// <summary>Id of the folder this project belongs to (null = top level). Only one level: folders have no parent.</summary>
         public string ParentId { get; set; }
+        /// <summary>Display order among its siblings (top level, or the projects of one folder).
+        /// Ties (e.g. data from before ordering existed) fall back to creation date, then name.</summary>
+        public int Position { get; set; }
         /// <summary>UTC time of the last change, for sync ("last change wins").</summary>
         public DateTime? Updated { get; set; }
     }
@@ -83,8 +86,11 @@ namespace TillerApp
 
         /// <summary>Rotation sensitivity: how many dial entries one full turn goes through.</summary>
         public int StepsPerTurn { get; set; } = 10;
-        /// <summary>Entries shorter than this are discarded when the timer stops (0 = keep all).</summary>
+        /// <summary>Entries shorter than this are discarded when the timer stops (0 = keep all).
+        /// Synced with the account: the website uses the same value.</summary>
         public int MinEntrySeconds { get; set; } = 5;
+        /// <summary>UTC time MinEntrySeconds was last changed (here or, through sync, elsewhere); null = never.</summary>
+        public DateTime? MinEntryUpdated { get; set; }
         /// <summary>Look for new versions on GitHub at startup and every few hours.</summary>
         public bool CheckUpdates { get; set; } = true;
     }
@@ -148,6 +154,8 @@ namespace TillerApp
             var st = s.Data.Settings;
             st.StepsPerTurn = Math.Clamp(st.StepsPerTurn, AppSettings.MinStepsPerTurn, AppSettings.MaxStepsPerTurn);
             st.MinEntrySeconds = Math.Clamp(st.MinEntrySeconds, 0, AppSettings.MaxMinEntrySeconds);
+            // a value chosen before the setting was synced counts as changed now, so it reaches the account
+            if (st.MinEntryUpdated == null && st.MinEntrySeconds != new AppSettings().MinEntrySeconds) st.MinEntryUpdated = stamp;
             return s;
         }
 
@@ -191,10 +199,50 @@ namespace TillerApp
 
         public bool IsFolder(string id) => Find(id)?.IsFolder == true;
 
-        public List<Project> TopLevel => Data.Projects.Where(p => p.ParentId == null).ToList();
+        static List<Project> InOrder(IEnumerable<Project> projects) =>
+            projects.OrderBy(p => p.Position).ThenBy(p => p.Created).ThenBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+
+        public List<Project> TopLevel => InOrder(Data.Projects.Where(p => p.ParentId == null));
 
         public List<Project> ChildrenOf(string folderId) =>
-            folderId == null ? new List<Project>() : Data.Projects.Where(p => p.ParentId == folderId).ToList();
+            folderId == null ? new List<Project>() : InOrder(Data.Projects.Where(p => p.ParentId == folderId));
+
+        List<Project> SiblingsOf(Project p) => p.ParentId == null ? TopLevel : ChildrenOf(p.ParentId);
+
+        /// <summary>Position that puts a new item last among the items of that folder (null = top level).</summary>
+        int NextPosition(string folderId) =>
+            Data.Projects.Where(p => p.ParentId == folderId).Select(p => p.Position).DefaultIfEmpty(0).Max() + 1;
+
+        /// <summary>Can the project / folder move one place up (dir = -1) or down (+1) among its siblings?</summary>
+        public bool CanMove(string id, int dir)
+        {
+            var p = Find(id);
+            if (p == null) return false;
+            var sibs = SiblingsOf(p);
+            int j = sibs.FindIndex(x => x.Id == id) + dir;
+            return j >= 0 && j < sibs.Count;
+        }
+
+        /// <summary>Moves a project or folder one place up (dir = -1) or down (+1) among its siblings.
+        /// The siblings are renumbered 1..n; only those whose position changed count as changed (synced).</summary>
+        public bool Reorder(string id, int dir)
+        {
+            var p = Find(id);
+            if (p == null) return false;
+            var sibs = SiblingsOf(p);
+            int i = sibs.FindIndex(x => x.Id == id), j = i + dir;
+            if (i < 0 || j < 0 || j >= sibs.Count) return false;
+            (sibs[i], sibs[j]) = (sibs[j], sibs[i]);
+            var stamp = Stamp();
+            for (int k = 0; k < sibs.Count; k++)
+                if (sibs[k].Position != k + 1)
+                {
+                    sibs[k].Position = k + 1;
+                    sibs[k].Updated = stamp;
+                }
+            Commit();
+            return true;
+        }
 
         public List<Project> Folders => Data.Projects.Where(p => p.IsFolder).ToList();
 
@@ -235,6 +283,7 @@ namespace TillerApp
             if (p == null || p.IsFolder) return;
             if (folderId != null && !IsFolder(folderId)) folderId = null;
             if (p.ParentId == folderId) return;
+            p.Position = NextPosition(folderId); // last of its new folder
             p.ParentId = folderId;
             p.Updated = Stamp();
             Commit();
@@ -254,6 +303,7 @@ namespace TillerApp
                 ParentId = !isFolder && parentId != null && IsFolder(parentId) ? parentId : null,
                 Updated = Stamp()
             };
+            p.Position = NextPosition(p.ParentId); // last of its folder (or of the top level)
             Data.Projects.Add(p);
             Commit();
             return p;
@@ -272,7 +322,8 @@ namespace TillerApp
         /// <summary>Deletes a project and its entries. Deleting a folder moves its projects back to the top level.</summary>
         public void DeleteProject(string id)
         {
-            foreach (var c in ChildrenOf(id)) { c.ParentId = null; c.Updated = Stamp(); }
+            int next = NextPosition(null);
+            foreach (var c in ChildrenOf(id)) { c.ParentId = null; c.Position = next++; c.Updated = Stamp(); }
             foreach (var gone in Data.Projects.Where(x => x.Id == id)) Bury(gone);
             foreach (var gone in Data.Entries.Where(x => x.ProjectId == id)) Bury(gone);
             Data.Projects.RemoveAll(p => p.Id == id);
@@ -307,6 +358,17 @@ namespace TillerApp
             Data.LastProjectId = projectId;
             Commit();
             return e;
+        }
+
+        /// <summary>Changes the minimum entry length (clamped). Returns false if it is unchanged.
+        /// Does not save; the caller saves and schedules a sync.</summary>
+        public bool SetMinEntrySeconds(int seconds)
+        {
+            seconds = Math.Clamp(seconds, 0, AppSettings.MaxMinEntrySeconds);
+            if (seconds == Data.Settings.MinEntrySeconds) return false;
+            Data.Settings.MinEntrySeconds = seconds;
+            Data.Settings.MinEntryUpdated = Stamp();
+            return true;
         }
 
         public TimeEntry Stop() => Stop(out _);
