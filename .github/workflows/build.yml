@@ -71,4 +71,3 @@ jobs:
           files: dist/*
           body_path: release-notes.md
           generate_release_notes: true   # adds the "Full Changelog" link under the notes
-          generate_release_notes: true
