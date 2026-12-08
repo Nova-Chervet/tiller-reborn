@@ -15,9 +15,9 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
 
@@ -48,7 +48,7 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item out/Tiller.exe "dist/Tiller-${{ steps.ver.outputs.version }}-win-x64.exe"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: Tiller-${{ steps.ver.outputs.version }}-win-x64
           path: dist/*
