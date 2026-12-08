@@ -89,6 +89,15 @@ dotnet publish TillerApp\TillerApp.csproj -c Release -r win-x64 --self-contained
 ```
 The resulting `publish\Tiller.exe` runs on any 64-bit Windows 10/11 PC without .NET installed.
 
+### Publishing a new version (maintainer)
+```
+release.bat 1.3.0
+```
+(or double-click `release.bat`: it asks for the version.) The script checks the repository is up to date,
+shows the commits since the last version, asks for confirmation, then sets the version in `TillerApp.csproj`,
+commits, tags and pushes. GitHub Actions builds the exe and creates the release; the app's update check
+picks it up.
+
 ### Developing
 Open `TillerApp/TillerApp.csproj` in Visual Studio 2022, JetBrains Rider or VS Code (C# Dev Kit) and run it (F5).
 Close any other program using the Tiller first (for example the Python tools): the app needs the HID device.
