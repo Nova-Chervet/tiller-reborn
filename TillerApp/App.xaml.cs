@@ -102,6 +102,7 @@ namespace TillerApp
             // Tiller
             device = new TillerDevice();
             device.SetStepsPerTurn(Store.Data.Settings.StepsPerTurn);
+            device.SetTapMinMs(Store.Data.Settings.TapMinMs);
             device.Gesture += g => Dispatcher.BeginInvoke(new Action(() => OnGesture(g)));
             device.ConnectionChanged += c => Dispatcher.BeginInvoke(new Action(() => main.SetConnected(c)));
             device.SetLed(Store.Running != null); // a timer may have been running when the app was closed
@@ -230,6 +231,16 @@ namespace TillerApp
             Store.Save();
             if (minEntryChanged) ScheduleSync(); // the website uses the same value
             device.SetStepsPerTurn(st.StepsPerTurn);
+            main.RefreshSettings();
+        }
+
+        /// <summary>Tap sensitivity changed from the app window.</summary>
+        public void SetTapMinMs(int ms)
+        {
+            var st = Store.Data.Settings;
+            st.TapMinMs = Math.Clamp(ms, AppSettings.MinTapMs, AppSettings.MaxTapMs);
+            Store.Save();
+            device.SetTapMinMs(st.TapMinMs);
             main.RefreshSettings();
         }
 

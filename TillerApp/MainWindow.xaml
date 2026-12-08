@@ -507,6 +507,16 @@
                                         ValueChanged="RotationSlider_ValueChanged"/>
 
                                 <DockPanel Margin="0,0,0,6">
+                                    <TextBlock x:Name="TapValue" DockPanel.Dock="Right" FontWeight="SemiBold"/>
+                                    <TextBlock Text="{Binding [SetTapTitle], Source={x:Static local:Loc.Instance}}"/>
+                                </DockPanel>
+                                <TextBlock Text="{Binding [SetTapNote], Source={x:Static local:Loc.Instance}}"
+                                           Style="{StaticResource Caption}" Margin="0,0,0,6"/>
+                                <Slider x:Name="TapSlider" Minimum="40" Maximum="200" TickFrequency="10"
+                                        IsSnapToTickEnabled="True" Margin="0,0,0,18"
+                                        ValueChanged="TapSlider_ValueChanged"/>
+
+                                <DockPanel Margin="0,0,0,6">
                                     <TextBlock x:Name="MinEntryValue" DockPanel.Dock="Right" FontWeight="SemiBold"/>
                                     <TextBlock Text="{Binding [SetMinEntryTitle], Source={x:Static local:Loc.Instance}}"/>
                                 </DockPanel>

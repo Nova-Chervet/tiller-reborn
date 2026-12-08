@@ -17,7 +17,8 @@ namespace TillerApp
     {
         public const int UnitsPerTurn = 640;  // measured: one full turn of the dial
         public int StepUnits = 64;          // rotation units per virtual detent (~36°)
-        public double TapMaxMs = 350;       // a longer contact is not a tap
+        public double TapMinMs = 100;       // a shorter contact is a brush, not a tap: a tap must be a deliberate press
+        public double TapMaxMs = 600;       // a longer contact is not a tap
         public int TapRotTolerance = 16;    // rotation tolerated during a tap
 
         bool touching;
@@ -57,7 +58,8 @@ namespace TillerApp
 
             if (!touch && touching)
             {
-                if ((now - touchStart).TotalMilliseconds <= TapMaxMs && rotInTouch < TapRotTolerance)
+                double ms = (now - touchStart).TotalMilliseconds;
+                if (ms >= TapMinMs && ms <= TapMaxMs && rotInTouch < TapRotTolerance)
                     ev.Add(GestureKind.Tap);
             }
 
@@ -84,6 +86,12 @@ namespace TillerApp
         {
             thread = new Thread(Loop) { IsBackground = true, Name = "Tiller USB" };
             thread.Start();
+        }
+
+        /// <summary>Tap sensitivity: minimum contact duration (ms) for a tap.</summary>
+        public void SetTapMinMs(int ms)
+        {
+            detector.TapMinMs = ms;
         }
 
         /// <summary>Rotation sensitivity: number of virtual detents per full turn.</summary>

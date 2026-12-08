@@ -149,9 +149,12 @@ namespace TillerApp
     {
         public const int MinStepsPerTurn = 4, MaxStepsPerTurn = 20;
         public const int MaxMinEntrySeconds = 60;
+        public const int MinTapMs = 40, MaxTapMs = 200;
 
         /// <summary>Rotation sensitivity: how many dial entries one full turn goes through.</summary>
         public int StepsPerTurn { get; set; } = 10;
+        /// <summary>Tap sensitivity: a contact shorter than this (ms) is a brush, not a tap.</summary>
+        public int TapMinMs { get; set; } = 100;
         /// <summary>Entries shorter than this are discarded when the timer stops (0 = keep all).
         /// Synced with the account: the website uses the same value.</summary>
         public int MinEntrySeconds { get; set; } = 5;
@@ -220,6 +223,8 @@ namespace TillerApp
             var st = s.Data.Settings;
             st.StepsPerTurn = Math.Clamp(st.StepsPerTurn, AppSettings.MinStepsPerTurn, AppSettings.MaxStepsPerTurn);
             st.MinEntrySeconds = Math.Clamp(st.MinEntrySeconds, 0, AppSettings.MaxMinEntrySeconds);
+            if (st.TapMinMs == 0) st.TapMinMs = new AppSettings().TapMinMs; // data from before the setting existed
+            st.TapMinMs = Math.Clamp(st.TapMinMs, AppSettings.MinTapMs, AppSettings.MaxTapMs);
             // a value chosen before the setting was synced counts as changed now, so it reaches the account
             if (st.MinEntryUpdated == null && st.MinEntrySeconds != new AppSettings().MinEntrySeconds) st.MinEntryUpdated = stamp;
             return s;

@@ -549,6 +549,8 @@ namespace TillerApp
             var st = app.Store.Data.Settings;
             RotationSlider.Value = st.StepsPerTurn;
             MinEntrySlider.Value = st.MinEntrySeconds;
+            TapSlider.Value = st.TapMinMs;
+            TapValue.Text = Loc.F("MsFmt", st.TapMinMs);
             RotationValue.Text = Loc.F("PerTurnFmt", st.StepsPerTurn);
             MinEntryValue.Text = st.MinEntrySeconds == 0 ? Loc.T("Off") : Loc.F("SecondsFmt", st.MinEntrySeconds);
             try { StartupToggle.IsChecked = StartupHelper.IsEnabled(); } catch { }
@@ -710,6 +712,12 @@ namespace TillerApp
         {
             if (refreshing || app?.Store == null) return;
             app.UpdateSettings((int)RotationSlider.Value, app.Store.Data.Settings.MinEntrySeconds);
+        }
+
+        void TapSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (refreshing || app?.Store == null) return;
+            app.SetTapMinMs((int)TapSlider.Value);
         }
 
         void MinEntrySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
