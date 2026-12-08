@@ -87,8 +87,39 @@ if ($dirty.Count -gt 0) {
     Write-Host 'Uncommitted changes, they will go into the release commit:' -ForegroundColor Yellow
     $dirty | ForEach-Object { Write-Host "  $_" }
 }
+# ------------------------------------------------------------ release notes
+# Drafted from the commit messages, then opened in Notepad to be written properly. They become the
+# tag message, and build.yml puts them on the GitHub release page.
+
+$notesFile = Join-Path $env:TEMP "tiller-release-notes-$Version.md"
+if (-not (Test-Path $notesFile)) {
+    $draft = @("## What's new", '')
+    if ($lastTag) {
+        $draft += @(git log --no-merges --pretty=format:'- %s' "$lastTag..HEAD" | Where-Object { $_ -notmatch '^- Version \d' })
+    }
+    $draft += @('', '<!--', "  Release notes for $Version, in Markdown (shown on the GitHub release page).",
+        '  The lines above come from the commit messages: rewrite them for the users.',
+        '  Everything inside this comment is removed. Save, then close Notepad to continue.',
+        '  An empty file publishes the release without notes.', '-->')
+    [IO.File]::WriteAllLines($notesFile, $draft, (New-Object System.Text.UTF8Encoding($false)))
+}
 Write-Host ''
-if (-not (Confirm-Yes "Publish version $Version on GitHub?")) { Fail 'Cancelled: nothing was changed.' }
+Write-Host 'Write the release notes in Notepad, save and close it to continue...'
+Start-Process notepad.exe -ArgumentList "`"$notesFile`"" -Wait
+$notes = [IO.File]::ReadAllText($notesFile)
+$notes = ([regex]::Replace($notes, '(?s)<!--.*?-->', '')).Trim()
+
+Write-Host ''
+if ($notes) {
+    Write-Host 'Release notes:' -ForegroundColor Cyan
+    $notes -split "`r?`n" | ForEach-Object { Write-Host "  $_" }
+} else {
+    Write-Host 'No release notes.' -ForegroundColor Yellow
+}
+Write-Host ''
+if (-not (Confirm-Yes "Publish version $Version on GitHub?")) {
+    Fail "Cancelled: nothing was changed (your notes are kept for next time: $notesFile)."
+}
 
 # ------------------------------------------------------------ release
 
@@ -101,7 +132,12 @@ $text = [regex]::Replace($text, '<Version>[^<]*</Version>', "<Version>$Version</
 Invoke-Git add -A
 git diff --cached --quiet
 if ($LASTEXITCODE -ne 0) { Invoke-Git commit --quiet -m "Version $Version" }
-Invoke-Git tag -a $Version -m "Tiller Reborn $Version"
+if (-not $notes) { $notes = "Tiller Reborn $Version" }
+$tagMessage = Join-Path $env:TEMP "tiller-tag-message-$Version.txt"
+[IO.File]::WriteAllText($tagMessage, $notes + "`n", (New-Object System.Text.UTF8Encoding($false)))
+# verbatim: keep the Markdown as written (the default cleanup would drop lines starting with #)
+Invoke-Git tag -a $Version --cleanup=verbatim -F $tagMessage
+Remove-Item $tagMessage, $notesFile -ErrorAction SilentlyContinue
 Write-Host 'Pushing...'
 Invoke-Git push --quiet origin $branch
 Invoke-Git push --quiet origin $Version

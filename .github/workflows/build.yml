@@ -53,9 +53,22 @@ jobs:
           name: Tiller-${{ steps.ver.outputs.version }}-win-x64
           path: dist/*
 
+      # The release notes are the tag's message (written in release.ps1).
+      - name: Release notes
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          git fetch --force origin "refs/tags/${tag}:refs/tags/${tag}"
+          $notes = (git tag -l --format='%(contents)' $tag) -join "`n"
+          if ($notes.Trim() -eq "Tiller Reborn $tag") { $notes = '' }   # placeholder message: no notes
+          Set-Content -Path release-notes.md -Value $notes.Trim() -Encoding utf8
+
       - name: Create GitHub release
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*
+          body_path: release-notes.md
+          generate_release_notes: true   # adds the "Full Changelog" link under the notes
           generate_release_notes: true

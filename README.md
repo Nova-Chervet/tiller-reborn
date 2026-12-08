@@ -94,8 +94,9 @@ The resulting `publish\Tiller.exe` runs on any 64-bit Windows 10/11 PC without .
 release.bat 1.3.0
 ```
 (or double-click `release.bat`: it asks for the version.) The script checks the repository is up to date,
-shows the commits since the last version, asks for confirmation, then sets the version in `TillerApp.csproj`,
-commits, tags and pushes. GitHub Actions builds the exe and creates the release; the app's update check
+shows the commits since the last version, opens Notepad to write the release notes (drafted from the commit
+messages), asks for confirmation, then sets the version in `TillerApp.csproj`, commits, tags and pushes.
+The notes are stored in the tag and shown on the GitHub release page. GitHub Actions builds the exe and creates the release; the app's update check
 picks it up.
 
 ### Developing
