@@ -69,6 +69,8 @@ namespace TillerApp
         public string Lang { get; set; }
         public bool HasAccess { get; set; }
         public bool InTrial { get; set; }
+        /// <summary>Admin account: always has access, without trial or subscription.</summary>
+        public bool IsAdmin { get; set; }
         public string TrialEndsAt { get; set; }
         public SubscriptionInfo Subscription { get; set; }
     }
@@ -96,6 +98,8 @@ namespace TillerApp
     {
         public int Status { get; }
         public string Code { get; }
+        /// <summary>How long the server asks to wait (Retry-After header), if it said so.</summary>
+        public TimeSpan? RetryAfter { get; init; }
 
         public ApiException(int status, string code) : base(code)
         {
@@ -125,8 +129,14 @@ namespace TillerApp
         public static string Normalize(string url) =>
             string.IsNullOrWhiteSpace(url) ? DefaultServer : url.Trim().TrimEnd('/');
 
+        /// <summary>https, or http only to this PC (local test server): never send a password or a token in clear.</summary>
+        public static bool IsSecure(string server) =>
+            Uri.TryCreate(server, UriKind.Absolute, out var u) &&
+            (u.Scheme == Uri.UriSchemeHttps || (u.Scheme == Uri.UriSchemeHttp && u.IsLoopback));
+
         static async Task<T> SendAsync<T>(HttpMethod method, string server, string path, string token, object body)
         {
+            if (!IsSecure(server)) throw new ApiException(0, "insecure_server");
             using (var req = new HttpRequestMessage(method, server + path))
             {
                 if (token != null) req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -139,7 +149,12 @@ namespace TillerApp
                     {
                         string code = null;
                         try { code = JsonSerializer.Deserialize<ErrorResponse>(text, Json)?.Error; } catch { }
-                        throw new ApiException((int)res.StatusCode, code ?? ((int)res.StatusCode).ToString(CultureInfo.InvariantCulture));
+                        var ra = res.Headers.RetryAfter;
+                        TimeSpan? wait = ra?.Delta ?? (ra?.Date is DateTimeOffset d ? d - DateTimeOffset.UtcNow : (TimeSpan?)null);
+                        throw new ApiException((int)res.StatusCode, code ?? ((int)res.StatusCode).ToString(CultureInfo.InvariantCulture))
+                        {
+                            RetryAfter = wait > TimeSpan.Zero ? wait : null,
+                        };
                     }
                     if (typeof(T) == typeof(object)) return default;
                     return JsonSerializer.Deserialize<T>(text, Json);

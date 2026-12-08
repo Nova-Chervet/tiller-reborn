@@ -32,6 +32,11 @@ namespace TillerApp
         DispatcherTimer syncTimer;  // regularly, to get changes made on other computers
         bool syncAgain;
         public bool Syncing { get; private set; }
+        // Automatic syncs wait until then after errors (server down, too many requests…): the app slows
+        // down instead of calling every 20 s. "Sync now" ignores it.
+        DateTime syncPausedUntil = DateTime.MinValue;
+        int syncFailures;
+        static readonly Random Jitter = new Random();
         /// <summary>Message about the last sync if it failed, else null.</summary>
         public string SyncError { get; private set; }
         /// <summary>Trial / subscription, from the server (null until known).</summary>
@@ -122,11 +127,11 @@ namespace TillerApp
             // Sync (only when signed in): shortly after each change, every 20 seconds to get the
             // changes made elsewhere (web, other PC), and when the window comes to the front
             syncSoon = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-            syncSoon.Tick += (s, a) => { syncSoon.Stop(); SyncNow(); };
+            syncSoon.Tick += (s, a) => { syncSoon.Stop(); SyncIfDue(); };
             syncTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
-            syncTimer.Tick += (s, a) => SyncNow();
+            syncTimer.Tick += (s, a) => SyncIfDue();
             syncTimer.Start();
-            main.Activated += (s, a) => SyncNow();
+            main.Activated += (s, a) => SyncIfDue();
             Store.DataChanged += ScheduleSync;
             if (Store.Data.Sync.SignedIn) syncSoon.Start();
 
@@ -199,6 +204,13 @@ namespace TillerApp
                     ? Loc.F("DiscardedFmt", Store.Data.Settings.MinEntrySeconds)
                     : Loc.F("StoppedFmt", Fmt.Long(e.End.Value - e.Start)));
             }
+            RefreshAll();
+        }
+
+        /// <summary>After an entry was edited in the window: a running timer may have been stopped there.</summary>
+        public void EntryEdited()
+        {
+            device.SetLed(Store.Running != null);
             RefreshAll();
         }
 
@@ -464,6 +476,25 @@ namespace TillerApp
             syncSoon.Start();
         }
 
+        /// <summary>Automatic sync, unless it is paused after errors.</summary>
+        void SyncIfDue()
+        {
+            if (DateTime.UtcNow >= syncPausedUntil) SyncNow();
+        }
+
+        void PauseSync(TimeSpan delay) => syncPausedUntil = DateTime.UtcNow + delay;
+
+        /// <summary>After an error: wait 20 s, then 40 s, 80 s… up to 10 minutes (plus a few random
+        /// seconds, so that many PCs do not all come back at the same moment).</summary>
+        void BackOff(TimeSpan? serverAsked = null)
+        {
+            syncFailures++;
+            double seconds = Math.Min(600, 20 * Math.Pow(2, Math.Min(syncFailures - 1, 10)));
+            var delay = TimeSpan.FromSeconds(seconds + Jitter.Next(0, 5));
+            if (serverAsked > delay) delay = serverAsked.Value;
+            PauseSync(delay);
+        }
+
         /// <summary>Sends local changes and receives the others. Does nothing when signed out.</summary>
         public async void SyncNow()
         {
@@ -498,6 +529,8 @@ namespace TillerApp
                 }
                 if (st.Token == token) Store.CompleteSync(started, cursor); // not signed out meanwhile
                 SyncError = null;
+                syncFailures = 0;
+                syncPausedUntil = DateTime.MinValue;
             }
             catch (ApiException ex) when (ex.Status == 401)
             {
@@ -509,15 +542,33 @@ namespace TillerApp
             catch (ApiException ex) when (ex.Status == 402)
             {
                 SyncError = Loc.T("SyncExpired");
+                PauseSync(TimeSpan.FromMinutes(2)); // no use asking every 20 s; "Sync now" after subscribing
                 RefreshAccount();
+            }
+            catch (ApiException ex) when (ex.Status == 429)
+            {
+                SyncError = Loc.T("SyncThrottled");
+                BackOff(ex.RetryAfter ?? TimeSpan.FromMinutes(1));
+            }
+            catch (ApiException ex) when (ex.Code == "insecure_server")
+            {
+                SyncError = Loc.T("SignInInsecureServer");
+                PauseSync(TimeSpan.FromMinutes(30));
+            }
+            catch (ApiException ex) when (ex.Code == "quota_exceeded")
+            {
+                SyncError = Loc.T("SyncQuota");
+                PauseSync(TimeSpan.FromMinutes(30));
             }
             catch (ApiException ex)
             {
                 SyncError = Loc.F("SyncFailedFmt", ex.Code);
+                BackOff(ex.RetryAfter);
             }
             catch (Exception)
             {
-                SyncError = Loc.T("SyncOffline"); // offline, server down… the timer retries
+                SyncError = Loc.T("SyncOffline"); // offline, server down… retried later, less and less often
+                BackOff();
             }
             finally
             {

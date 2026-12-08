@@ -105,6 +105,9 @@ namespace TillerApp
                                               CancellationToken ct = default)
         {
             if (info.AssetUrl == null) throw new InvalidOperationException("This release has no Windows exe.");
+            // Without GitHub's checksum the file cannot be verified: better no update than an unknown exe.
+            if (string.IsNullOrEmpty(info.Sha256))
+                throw new InvalidOperationException("This release has no checksum: download it from the releases page.");
             string exe = Environment.ProcessPath;
             string newPath = exe + ".new", oldPath = exe + ".old";
 
@@ -130,8 +133,7 @@ namespace TillerApp
                 }
                 if (info.AssetSize > 0 && done != info.AssetSize)
                     throw new IOException("Incomplete download.");
-                if (info.Sha256 != null &&
-                    !Convert.ToHexString(sha.GetHashAndReset()).Equals(info.Sha256, StringComparison.OrdinalIgnoreCase))
+                if (!Convert.ToHexString(sha.GetHashAndReset()).Equals(info.Sha256, StringComparison.OrdinalIgnoreCase))
                     throw new IOException("The downloaded file is corrupted (checksum mismatch).");
             }
             catch

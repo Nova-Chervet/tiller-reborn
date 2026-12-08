@@ -2,7 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace TillerApp
 {
@@ -82,7 +85,27 @@ namespace TillerApp
         /// <summary>Server address; empty = SyncClient.DefaultServer.</summary>
         public string ServerUrl { get; set; }
         public string Email { get; set; }
+
+        /// <summary>Session token. Never written in clear: see TokenProtected.</summary>
+        [JsonIgnore]
         public string Token { get; set; }
+
+        /// <summary>The token encrypted with Windows (DPAPI) for this Windows user: a copy of data.json
+        /// (backup, other account, malware reading files) does not give access to the account.</summary>
+        public string TokenProtected
+        {
+            get => TokenVault.Protect(Token);
+            set => Token = TokenVault.Unprotect(value) ?? Token;
+        }
+
+        /// <summary>Clear token written by older versions: read once, then saved encrypted.</summary>
+        [JsonPropertyName("Token")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string LegacyToken
+        {
+            get => null;
+            set { if (!string.IsNullOrEmpty(value) && Token == null) Token = value; }
+        }
         /// <summary>Last change number received from the server.</summary>
         public long Cursor { get; set; }
         /// <summary>Local changes made before this UTC time have been sent.</summary>
@@ -90,6 +113,35 @@ namespace TillerApp
         public DateTime? LastSync { get; set; }
 
         public bool SignedIn => !string.IsNullOrEmpty(Token);
+    }
+
+    /// <summary>Encrypts the session token with DPAPI (current Windows user only).</summary>
+    static class TokenVault
+    {
+        static readonly byte[] Entropy = Encoding.UTF8.GetBytes("TillerReborn.SyncToken.v1");
+
+        public static string Protect(string token)
+        {
+            if (string.IsNullOrEmpty(token)) return null;
+            try
+            {
+                var data = ProtectedData.Protect(Encoding.UTF8.GetBytes(token), Entropy, DataProtectionScope.CurrentUser);
+                return Convert.ToBase64String(data);
+            }
+            catch (CryptographicException) { return null; }
+        }
+
+        /// <summary>null if it cannot be decrypted (file copied from another user or PC): signed out.</summary>
+        public static string Unprotect(string value)
+        {
+            if (string.IsNullOrEmpty(value)) return null;
+            try
+            {
+                var data = ProtectedData.Unprotect(Convert.FromBase64String(value), Entropy, DataProtectionScope.CurrentUser);
+                return Encoding.UTF8.GetString(data);
+            }
+            catch (Exception e) when (e is CryptographicException || e is FormatException) { return null; }
+        }
     }
 
     /// <summary>Settings adjustable from the Tiller itself (dial > Settings).</summary>
@@ -367,7 +419,7 @@ namespace TillerApp
         {
             if (IsFolder(projectId)) return null; // folders have no time of their own
             if (Running != null) Stop();
-            var e = new TimeEntry { Id = Guid.NewGuid().ToString("N"), ProjectId = projectId, Start = DateTime.Now, Updated = Stamp() };
+            var e = new TimeEntry { Id = Guid.NewGuid().ToString("N"), ProjectId = projectId, Start = WholeSecond(DateTime.Now), Updated = Stamp() };
             Data.Entries.Add(e);
             Data.LastProjectId = projectId;
             Commit();
@@ -393,7 +445,7 @@ namespace TillerApp
             discarded = false;
             var r = Running;
             if (r == null) return null;
-            r.End = DateTime.Now;
+            r.End = WholeSecond(DateTime.Now);
             r.Updated = Stamp();
             if ((r.End.Value - r.Start).TotalSeconds < Data.Settings.MinEntrySeconds)
             {
@@ -405,17 +457,50 @@ namespace TillerApp
             return r;
         }
 
-        /// <summary>Sets the comment of an entry. Returns false if nothing changed.</summary>
-        public bool SetEntryNote(string id, string note)
+        /// <summary>Times are stored to the whole second, as they are shown: otherwise 12:30:23.9 → 12:30:24
+        /// would show as 0 s.</summary>
+        public static DateTime WholeSecond(DateTime t) => t.AddTicks(-(t.Ticks % TimeSpan.TicksPerSecond));
+
+        /// <summary>Changes the start, end and comment of an entry (end = null keeps a running timer running).
+        /// Times are cut to the whole second. Returns null when saved (or nothing changed), else the message to show.
+        /// Times only checked when changed to the second: not in the future, end after start, at least the minimum
+        /// entry length (refused, never deleted), no overlap with another entry (compared to the second too).</summary>
+        public string UpdateEntry(string id, DateTime start, DateTime? end, string note)
         {
             var e = Data.Entries.FirstOrDefault(x => x.Id == id);
-            if (e == null) return false;
+            if (e == null) return null;
+            if (e.End != null && end == null) end = e.End; // stopped elsewhere meanwhile: keep it stopped
+            start = WholeSecond(start);
+            end = end == null ? (DateTime?)null : WholeSecond(end.Value);
             note = TimeEntry.CleanNote(note);
-            if (note == e.Note) return false;
+            bool stored = start != e.Start || end != e.End; // also true for older times with milliseconds
+            if (!stored && note == e.Note) return null;
+
+            bool timesChanged = start != WholeSecond(e.Start) || end != (e.End == null ? (DateTime?)null : WholeSecond(e.End.Value));
+            if (timesChanged)
+            {
+                var now = DateTime.Now;
+                if (start > now || end > now) return Loc.T("EditInFuture");
+                if (end != null && end <= start) return Loc.T("EditEndBeforeStart");
+                int min = Data.Settings.MinEntrySeconds;
+                if (end != null && (end.Value - start).TotalSeconds < min) return Loc.F("EditTooShortFmt", min);
+                var stop = end ?? now;
+                var clash = Data.Entries
+                    .Where(o => o.Id != id && WholeSecond(o.Start) < stop && WholeSecond(o.End ?? now) > start)
+                    .OrderBy(o => o.Start)
+                    .FirstOrDefault();
+                if (clash != null)
+                    return Loc.F("EditOverlapFmt", FullName(Find(clash.ProjectId)) ?? "?",
+                        clash.Start.ToString("ddd dd MMM HH:mm:ss", Loc.Culture),
+                        clash.End?.ToString("HH:mm:ss") ?? Loc.T("RunningShort"));
+            }
+
+            e.Start = start;
+            e.End = end;
             e.Note = note;
             e.Updated = Stamp();
             Commit();
-            return true;
+            return null;
         }
 
         public void DeleteEntry(string id)

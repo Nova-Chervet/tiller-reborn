@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -39,7 +40,7 @@ namespace TillerApp
         public string ProjectName { get; set; }
         public Brush ProjectBrush { get; set; }
         public Visibility ProjectVisibility { get; set; }
-        /// <summary>Comment of the entry (editable in the list).</summary>
+        /// <summary>Comment of the entry (edited in the entry dialog).</summary>
         public string Note { get; set; }
     }
 
@@ -202,14 +203,8 @@ namespace TillerApp
             RefreshEntries();
         }
 
-        // A comment is being typed: the entries list is not rebuilt meanwhile (that would drop the text);
-        // it is refreshed when the field is left.
-        bool editingNote, entriesStale;
-
         void RefreshEntries()
         {
-            if (editingNote) { entriesStale = true; return; }
-            entriesStale = false;
             var p = app.Store.Find(SelectedProjectId);
             if (p == null)
             {
@@ -246,7 +241,7 @@ namespace TillerApp
                 ProjectVisibility = folder ? Visibility.Visible : Visibility.Collapsed,
                 Id = e.Id,
                 Date = e.Start.ToString("ddd dd MMM yyyy", Loc.Culture),
-                RangeText = e.Start.ToString("HH:mm") + "  →  " + (e.End.HasValue ? e.End.Value.ToString("HH:mm") : Loc.T("RunningShort")),
+                RangeText = e.Start.ToString("HH:mm:ss") + "  →  " + (e.End.HasValue ? e.End.Value.ToString("HH:mm:ss") : Loc.T("RunningShort")),
                 DurationText = Fmt.Long((e.End ?? DateTime.Now) - e.Start),
                 Note = e.Note,
                 DeleteVisibility = e.End.HasValue ? Visibility.Visible : Visibility.Hidden
@@ -268,7 +263,6 @@ namespace TillerApp
             }).ToList();
             NoProjectsHome.Visibility = projects.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-            if (editingNote) { entriesStale = true; return; } // a comment is being typed in this list
             var today = DateTime.Today;
             var rows = app.Store.Data.Entries
                 .Where(e => (e.End ?? DateTime.Now) > today)
@@ -282,7 +276,7 @@ namespace TillerApp
                         Note = e.Note,
                         Name = app.Store.FullName(p) ?? "?",
                         Brush = Ui.BrushOf(p?.Color),
-                        RangeText = e.Start.ToString("HH:mm") + "  →  " + (e.End.HasValue ? e.End.Value.ToString("HH:mm") : Loc.T("RunningShort")),
+                        RangeText = e.Start.ToString("HH:mm:ss") + "  →  " + (e.End.HasValue ? e.End.Value.ToString("HH:mm:ss") : Loc.T("RunningShort")),
                         DurationText = Fmt.Long((e.End ?? DateTime.Now) - e.Start)
                     };
                 }).ToList();
@@ -606,6 +600,7 @@ namespace TillerApp
             if (sub != null && sub.Status == "past_due") return Loc.T("PlanPastDue");
             if (sub != null && (sub.Status == "active" || sub.Status == "trialing"))
                 return Loc.F(sub.CancelAtPeriodEnd ? "PlanCancelsFmt" : "PlanActiveFmt", Date(sub.CurrentPeriodEnd));
+            if (a.IsAdmin) return Loc.T("PlanAdmin");
             if (a.InTrial) return Loc.F("PlanTrialFmt", Date(a.TrialEndsAt));
             return Loc.T("PlanNone");
         }
@@ -629,6 +624,9 @@ namespace TillerApp
                 {
                     "bad_credentials" => Loc.T("SignInBadCredentials"),
                     "email_not_verified" => Loc.T("SignInNotVerified"),
+                    "too_many_attempts" => Loc.T("SignInTooManyAttempts"),
+                    "insecure_server" => Loc.T("SignInInsecureServer"),
+                    _ when ex.Status == 429 => Loc.T("SyncThrottled"),
                     _ => Loc.F("SyncFailedFmt", ex.Code),
                 };
             }
@@ -934,37 +932,104 @@ namespace TillerApp
             app.RefreshAll();
         }
 
-        // ------------------------------------------------------------ entry comments
+        // ------------------------------------------------------------ entry dialog (start, end, comment)
 
-        string noteBefore; // text when the field got focus, for Escape
+        string editEntryId;
 
-        void Note_GotFocus(object sender, KeyboardFocusChangedEventArgs e)
+        void EditEntry_Click(object sender, RoutedEventArgs e)
         {
-            editingNote = true;
-            noteBefore = (sender as TextBox)?.Text ?? "";
-        }
-
-        void Note_LostFocus(object sender, KeyboardFocusChangedEventArgs e)
-        {
-            editingNote = false;
-            if (sender is TextBox tb && tb.Tag is string id && app.Store.SetEntryNote(id, tb.Text))
-                app.RefreshAll(); // saved and synced (Store.Commit)
-            else if (entriesStale)
+            var entry = app.Store.Data.Entries.FirstOrDefault(x => x.Id == (sender as FrameworkElement)?.Tag as string);
+            if (entry == null) return;
+            editEntryId = entry.Id;
+            EntryProjectText.Text = app.Store.FullName(app.Store.Find(entry.ProjectId)) ?? "?";
+            EntryStartDate.SelectedDate = entry.Start.Date;
+            EntryStartTime.Text = entry.Start.ToString("HH:mm:ss");
+            // a running timer keeps running unless "Stop the timer at" is ticked; its end is offered as now
+            bool running = entry.End == null;
+            var end = entry.End ?? DateTime.Now;
+            EntryEndDate.SelectedDate = end.Date;
+            EntryEndTime.Text = end.ToString("HH:mm:ss");
+            EntryStopCheck.IsChecked = false;
+            EntryStopCheck.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+            EntryEndLabel.Visibility = running ? Visibility.Collapsed : Visibility.Visible;
+            EntryEndFields.Margin = new Thickness(0, running ? 8 : 0, 0, 0);
+            EntryEndPanel.Visibility = running ? Visibility.Collapsed : Visibility.Visible;
+            EntryNoteBox.Text = entry.Note ?? "";
+            EntryErrorText.Visibility = Visibility.Collapsed;
+            EntryOverlay.Visibility = Visibility.Visible;
+            Dispatcher.BeginInvoke(new Action(() =>
             {
-                RefreshEntries();
-                RefreshHome();
-            }
+                var focus = running ? (Control)EntryStopCheck : EntryEndTime;
+                focus.Focus();
+                if (focus is TextBox tb) tb.SelectAll();
+            }), DispatcherPriority.Input);
         }
 
-        void Note_KeyDown(object sender, KeyEventArgs e)
+        void EntryStop_Changed(object sender, RoutedEventArgs e)
         {
-            if (!(sender is TextBox tb)) return;
-            if (e.Key == Key.Escape) tb.Text = noteBefore ?? ""; // cancel
-            if (e.Key == Key.Enter || e.Key == Key.Escape)
+            bool stop = EntryStopCheck.IsChecked == true;
+            EntryEndPanel.Visibility = stop ? Visibility.Visible : Visibility.Collapsed;
+            if (stop) { EntryEndTime.Focus(); EntryEndTime.SelectAll(); }
+        }
+
+        void EntryOverlay_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape) { e.Handled = true; CloseEntryDialog(); }
+            // Enter saves, except in a date picker (it first takes the typed date) and on the check box
+            else if (e.Key == Key.Enter && !(e.OriginalSource is CheckBox) && !InDatePicker(e.OriginalSource as DependencyObject))
             {
                 e.Handled = true;
-                Keyboard.ClearFocus(); // -> Note_LostFocus saves
+                SaveEntryDialog();
             }
+        }
+
+        static bool InDatePicker(DependencyObject d)
+        {
+            for (; d != null; d = VisualTreeHelper.GetParent(d))
+                if (d is DatePicker) return true;
+            return false;
+        }
+
+        void EntryCancel_Click(object sender, RoutedEventArgs e) => CloseEntryDialog();
+        void EntrySave_Click(object sender, RoutedEventArgs e) => SaveEntryDialog();
+
+        void CloseEntryDialog()
+        {
+            EntryOverlay.Visibility = Visibility.Collapsed;
+            editEntryId = null;
+        }
+
+        void SaveEntryDialog()
+        {
+            var entry = app.Store.Data.Entries.FirstOrDefault(x => x.Id == editEntryId);
+            if (entry == null) { CloseEntryDialog(); return; } // deleted meanwhile (sync)
+            bool keepRunning = entry.End == null && EntryStopCheck.IsChecked != true;
+            var start = ReadDateTime(EntryStartDate, EntryStartTime);
+            var end = keepRunning ? null : ReadDateTime(EntryEndDate, EntryEndTime);
+            string error = start == null || (!keepRunning && end == null)
+                ? Loc.T("EditBadTime")
+                : app.Store.UpdateEntry(entry.Id, start.Value, end, EntryNoteBox.Text);
+            if (error != null)
+            {
+                EntryErrorText.Text = error;
+                EntryErrorText.Visibility = Visibility.Visible;
+                return;
+            }
+            CloseEntryDialog();
+            app.EntryEdited();
+        }
+
+        /// <summary>Date + "hh:mm:ss", seconds optional (also "14:30", "143015", "9h30", "9"). Null when invalid.</summary>
+        static DateTime? ReadDateTime(DatePicker datePicker, TextBox timeBox)
+        {
+            var date = datePicker.SelectedDate;
+            var m = Regex.Match(timeBox.Text.Trim(), @"^(\d{1,2})(?:[:.hH]?(\d{2})(?:[:.]?(\d{2}))?)?$");
+            if (date == null || !m.Success) return null;
+            int h = int.Parse(m.Groups[1].Value);
+            int min = m.Groups[2].Success ? int.Parse(m.Groups[2].Value) : 0;
+            int sec = m.Groups[3].Success ? int.Parse(m.Groups[3].Value) : 0;
+            if (h > 23 || min > 59 || sec > 59) return null;
+            return date.Value.Date.AddHours(h).AddMinutes(min).AddSeconds(sec);
         }
 
         async void DeleteEntry_Click(object sender, RoutedEventArgs e)
@@ -973,7 +1038,7 @@ namespace TillerApp
             var entry = app.Store.Data.Entries.FirstOrDefault(x => x.Id == id);
             if (entry == null || !entry.End.HasValue) return;
             var ok = await AskAsync(Loc.T("DeleteEntryTitle"),
-                string.Format(Loc.Culture, "{0:dddd dd MMMM, HH:mm} → {1:HH:mm} ({2})",
+                string.Format(Loc.Culture, "{0:dddd dd MMMM, HH:mm:ss} → {1:HH:mm:ss} ({2})",
                     entry.Start, entry.End.Value, Fmt.Long(entry.End.Value - entry.Start)),
                 null, Loc.T("Delete"), danger: true);
             if (ok == null) return;

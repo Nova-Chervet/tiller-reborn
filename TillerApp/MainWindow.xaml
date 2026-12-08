@@ -158,23 +158,21 @@
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                     <ColumnDefinition Width="110"/>
+                                                    <ColumnDefinition Width="44"/>
                                                 </Grid.ColumnDefinitions>
                                                 <Ellipse Width="10" Height="10" Fill="{Binding Brush}"
                                                          HorizontalAlignment="Left" VerticalAlignment="Center"/>
                                                 <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="14"
                                                            TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                                <!-- comment, same behaviour as in the Projects page -->
-                                                <ui:TextBox Grid.Column="2" Text="{Binding Note, Mode=OneTime}" Tag="{Binding Id}" MaxLength="50"
-                                                            PlaceholderText="{Binding [NotePlaceholder], Source={x:Static local:Loc.Instance}}"
-                                                            ClearButtonEnabled="False" FontSize="13" Padding="8,3" MinHeight="28"
-                                                            VerticalAlignment="Center" MaxWidth="340" HorizontalAlignment="Stretch"
-                                                            Margin="12,0,0,0"
-                                                            GotKeyboardFocus="Note_GotFocus" LostKeyboardFocus="Note_LostFocus"
-                                                            PreviewKeyDown="Note_KeyDown"/>
+                                                <TextBlock Grid.Column="2" Margin="12,0,0,0" Text="{Binding Note}" Opacity="0.75" FontSize="13"
+                                                           TextTrimming="CharacterEllipsis" MaxWidth="340" HorizontalAlignment="Left" VerticalAlignment="Center"/>
                                                 <TextBlock Grid.Column="3" Text="{Binding RangeText}" Opacity="0.6"
                                                            VerticalAlignment="Center" Margin="12,0"/>
                                                 <TextBlock Grid.Column="4" Text="{Binding DurationText}" FontWeight="SemiBold"
                                                            HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                <ui:Button Grid.Column="5" HorizontalAlignment="Right" Icon="{ui:SymbolIcon Edit20}" Appearance="Transparent"
+                                                           Padding="4" Tag="{Binding Id}" Click="EditEntry_Click"
+                                                           ToolTip="{Binding [EditEntry], Source={x:Static local:Loc.Instance}}"/>
                                             </Grid>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
@@ -300,7 +298,7 @@
                                                         <ColumnDefinition Width="160"/>
                                                         <ColumnDefinition Width="*"/>
                                                         <ColumnDefinition Width="Auto"/>
-                                                        <ColumnDefinition Width="40"/>
+                                                        <ColumnDefinition Width="Auto"/>
                                                     </Grid.ColumnDefinitions>
                                                     <TextBlock Grid.Column="0" Text="{Binding Date}" VerticalAlignment="Center"/>
                                                     <DockPanel Grid.Column="1" VerticalAlignment="Center" LastChildFill="True">
@@ -312,20 +310,21 @@
                                                                    Visibility="{Binding ProjectVisibility}"/>
                                                         <TextBlock DockPanel.Dock="Right" Text="{Binding RangeText}" Opacity="0.6"
                                                                    VerticalAlignment="Center" Margin="12,0,0,0"/>
-                                                        <!-- comment: saved when leaving the field or on Enter; Escape cancels -->
-                                                        <ui:TextBox Text="{Binding Note, Mode=OneTime}" Tag="{Binding Id}" MaxLength="50"
-                                                                    PlaceholderText="{Binding [NotePlaceholder], Source={x:Static local:Loc.Instance}}"
-                                                                    ClearButtonEnabled="False" FontSize="13" Padding="8,3" MinHeight="28"
-                                                                    VerticalAlignment="Center" MaxWidth="340" HorizontalAlignment="Stretch"
-                                                                    GotKeyboardFocus="Note_GotFocus" LostKeyboardFocus="Note_LostFocus"
-                                                                    PreviewKeyDown="Note_KeyDown"/>
+                                                        <TextBlock Text="{Binding Note}" Opacity="0.75" FontSize="13"
+                                                                   TextTrimming="CharacterEllipsis" MaxWidth="340" HorizontalAlignment="Left" VerticalAlignment="Center"/>
                                                     </DockPanel>
                                                     <TextBlock Grid.Column="2" Text="{Binding DurationText}" FontWeight="SemiBold"
                                                                VerticalAlignment="Center" Margin="12,0"/>
-                                                    <ui:Button Grid.Column="3" Icon="{ui:SymbolIcon Delete20}" Appearance="Transparent"
-                                                               Padding="4" Tag="{Binding Id}" Visibility="{Binding DeleteVisibility}"
-                                                               ToolTip="{Binding [DeleteEntry], Source={x:Static local:Loc.Instance}}"
-                                                               Click="DeleteEntry_Click"/>
+                                                    <!-- the pencil opens the entry dialog (start, end, comment) -->
+                                                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <ui:Button Margin="0,0,2,0" Icon="{ui:SymbolIcon Edit20}" Appearance="Transparent"
+                                                                   Padding="4" Tag="{Binding Id}" Click="EditEntry_Click"
+                                                                   ToolTip="{Binding [EditEntry], Source={x:Static local:Loc.Instance}}"/>
+                                                        <ui:Button Icon="{ui:SymbolIcon Delete20}" Appearance="Transparent"
+                                                                   Padding="4" Tag="{Binding Id}" Visibility="{Binding DeleteVisibility}"
+                                                                   ToolTip="{Binding [DeleteEntry], Source={x:Static local:Loc.Instance}}"
+                                                                   Click="DeleteEntry_Click"/>
+                                                    </StackPanel>
                                                 </Grid>
                                             </DataTemplate>
                                         </ListBox.ItemTemplate>
@@ -574,6 +573,68 @@
                     </StackPanel>
                 </ScrollViewer>
             </Grid>
+        </Grid>
+
+        <!-- ============================== Entry dialog: start, end, comment ============================== -->
+        <Grid x:Name="EntryOverlay" Grid.Row="1" Visibility="Collapsed" Background="#99000000"
+              PreviewKeyDown="EntryOverlay_KeyDown">
+            <Border Width="460" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="26"
+                    CornerRadius="14" BorderThickness="1"
+                    Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                <StackPanel>
+                    <TextBlock Text="{Binding [EditEntryTitle], Source={x:Static local:Loc.Instance}}"
+                               FontSize="20" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="EntryProjectText" Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+
+                    <TextBlock Text="{Binding [EntryStart], Source={x:Static local:Loc.Instance}}"
+                               Style="{StaticResource Caption}" Margin="0,18,0,6"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="10"/>
+                            <ColumnDefinition Width="110"/>
+                        </Grid.ColumnDefinitions>
+                        <DatePicker x:Name="EntryStartDate" VerticalAlignment="Center"/>
+                        <ui:TextBox x:Name="EntryStartTime" Grid.Column="2" MaxLength="8" PlaceholderText="hh:mm:ss"
+                                    ClearButtonEnabled="False" VerticalAlignment="Center"/>
+                    </Grid>
+
+                    <!-- running timer: stays running unless this is ticked -->
+                    <CheckBox x:Name="EntryStopCheck" Margin="0,18,0,0"
+                              Content="{Binding [StopTimerAt], Source={x:Static local:Loc.Instance}}"
+                              Checked="EntryStop_Changed" Unchecked="EntryStop_Changed"/>
+                    <StackPanel x:Name="EntryEndPanel">
+                        <TextBlock x:Name="EntryEndLabel" Text="{Binding [EntryEnd], Source={x:Static local:Loc.Instance}}"
+                                   Style="{StaticResource Caption}" Margin="0,18,0,6"/>
+                        <Grid x:Name="EntryEndFields">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="10"/>
+                                <ColumnDefinition Width="110"/>
+                            </Grid.ColumnDefinitions>
+                            <DatePicker x:Name="EntryEndDate" VerticalAlignment="Center"/>
+                            <ui:TextBox x:Name="EntryEndTime" Grid.Column="2" MaxLength="8" PlaceholderText="hh:mm:ss"
+                                        ClearButtonEnabled="False" VerticalAlignment="Center"/>
+                        </Grid>
+                    </StackPanel>
+
+                    <TextBlock Text="{Binding [NotePlaceholder], Source={x:Static local:Loc.Instance}}"
+                               Style="{StaticResource Caption}" Margin="0,18,0,6"/>
+                    <ui:TextBox x:Name="EntryNoteBox" MaxLength="50" ClearButtonEnabled="False"/>
+
+                    <TextBlock x:Name="EntryErrorText" Foreground="#E57373" TextWrapping="Wrap"
+                               Margin="0,12,0,0" Visibility="Collapsed"/>
+
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,24,0,0">
+                        <ui:Button MinWidth="110" Margin="0,0,8,0"
+                                   Content="{Binding [Cancel], Source={x:Static local:Loc.Instance}}"
+                                   Click="EntryCancel_Click"/>
+                        <ui:Button Content="{Binding [Save], Source={x:Static local:Loc.Instance}}" MinWidth="110"
+                                   Appearance="Primary" Click="EntrySave_Click"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
         </Grid>
 
         <!-- ============================== In-window dialog ============================== -->
