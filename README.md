@@ -59,7 +59,9 @@ Windows 10/11 desktop app, C# / .NET 10, WPF with [WPF-UI](https://github.com/le
 
 ## Download
 
-Get `Tiller-x.y.z-win-x64.exe` from the [Releases](https://github.com/Nova-Chervet/tiller-reborn/releases) page.
+Get `TillerReborn.exe` from the [Releases](https://github.com/Nova-Chervet/tiller-reborn/releases) page.
+On its first start the app renames itself `Tiller Reborn.exe` (any downloaded name works), and keeps that name
+across updates.
 It is a single, self-contained file: nothing to install, no .NET runtime needed. Plug in the Tiller and run it.
 From version 1.2.0 on, the app updates itself: **Settings > Updates**.
 
@@ -117,7 +119,8 @@ git tag v1.1.0
 git push origin v1.1.0
 ```
 The workflow builds the app with that version number and creates a GitHub Release
-with `Tiller-1.1.0-win-x64.exe` attached and auto-generated release notes.
+with `TillerReborn.exe` attached (plus `Tiller-1.1.0-win-x64.exe`, the name the updater of versions up to 1.5.0
+looks for) and auto-generated release notes.
 
 ## USB protocol
 

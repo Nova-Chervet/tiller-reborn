@@ -83,7 +83,7 @@ namespace TillerApp
         {
             using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
             {
-                if (on) k.SetValue(ValueName, $"\"{Environment.ProcessPath}\" --minimized");
+                if (on) k.SetValue(ValueName, $"\"{Updater.ExePath}\" --minimized");
                 else k.DeleteValue(ValueName, false);
             }
         }

@@ -96,6 +96,11 @@ namespace TillerApp
                 return;
             }
 
+            // a stable file name ("Tiller Reborn.exe") instead of the version it was downloaded as;
+            // "start with Windows" then points to it
+            Updater.EnsureStableName();
+            try { if (StartupHelper.IsEnabled()) StartupHelper.Set(true); } catch { }
+
             if (Store.LoadError.HasValue)
                 MessageBox.Show(Loc.F("LoadError", Store.LoadError.Value.Message, Store.LoadError.Value.Backup),
                     "Tiller Reborn", MessageBoxButton.OK, MessageBoxImage.Warning);

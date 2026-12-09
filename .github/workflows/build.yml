@@ -46,6 +46,9 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
+          # TillerReborn.exe: the name to download and keep (GitHub would turn a space into a dot).
+          # Tiller-x.y.z-win-x64.exe: still published for versions up to 1.5.0, whose updater looks for it.
+          Copy-Item out/Tiller.exe "dist/TillerReborn.exe"
           Copy-Item out/Tiller.exe "dist/Tiller-${{ steps.ver.outputs.version }}-win-x64.exe"
 
       - uses: actions/upload-artifact@v6

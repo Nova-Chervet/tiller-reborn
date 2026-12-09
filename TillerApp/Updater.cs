@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
@@ -17,7 +19,8 @@ namespace TillerApp
     {
         public Version Version { get; set; }
         public string PageUrl { get; set; }
-        /// <summary>Download URL of Tiller-x.y.z-win-x64.exe (null if the release has no exe).</summary>
+        /// <summary>Download URL of the exe (TillerReborn.exe, or Tiller-x.y.z-win-x64.exe in older releases);
+        /// null if the release has no exe.</summary>
         public string AssetUrl { get; set; }
         public long AssetSize { get; set; }
         /// <summary>SHA-256 of the exe as published by GitHub (hex), when available.</summary>
@@ -35,6 +38,33 @@ namespace TillerApp
         const string Repo = "Nova-Chervet/tiller-reborn";
         public const string ReleasesUrl = "https://github.com/" + Repo + "/releases";
         public const string AfterUpdateArg = "--after-update";
+
+        /// <summary>Name of the exe on the PC, whatever version: kept across updates (shortcuts, startup).</summary>
+        public const string ExeName = "Tiller Reborn.exe";
+        /// <summary>Same file on the release page (GitHub turns spaces in file names into dots).</summary>
+        const string AssetName = "TillerReborn.exe";
+
+        /// <summary>Path of the running exe (Environment.ProcessPath does not follow a rename, see EnsureStableName).</summary>
+        public static string ExePath { get; private set; } = Environment.ProcessPath;
+
+        /// <summary>
+        /// A downloaded exe is named Tiller-x.y.z-win-x64.exe, and updates used to keep that name. Renames the running
+        /// exe to "Tiller Reborn.exe" once (Windows allows renaming a running exe), unless that file already exists.
+        /// Shortcuts to the old name stop working; the startup entry is rewritten by the caller.
+        /// </summary>
+        public static void EnsureStableName()
+        {
+            if (!CanSelfUpdate || ExePath == null) return;
+            var target = Path.Combine(Path.GetDirectoryName(ExePath) ?? "", ExeName);
+            if (string.Equals(Path.GetFullPath(ExePath), Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase)) return;
+            if (File.Exists(target)) return; // another copy is there: leave both alone
+            try
+            {
+                File.Move(ExePath, target);
+                ExePath = target;
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { } // read-only folder…
+        }
 
         static readonly HttpClient Http = CreateClient();
 
@@ -62,7 +92,7 @@ namespace TillerApp
         /// A build from Visual Studio has Tiller.dll next to Tiller.exe.
         /// </summary>
         public static bool CanSelfUpdate =>
-            Environment.ProcessPath != null && !File.Exists(Path.ChangeExtension(Environment.ProcessPath, ".dll"));
+            ExePath != null && !File.Exists(Path.ChangeExtension(ExePath, ".dll"));
 
         /// <summary>Returns the latest release if it is newer than this version, otherwise null.</summary>
         public static async Task<UpdateInfo> CheckAsync(CancellationToken ct = default)
@@ -81,10 +111,13 @@ namespace TillerApp
             if (v <= Current) return null;
 
             var info = new UpdateInfo { Version = v, PageUrl = root.GetProperty("html_url").GetString() };
-            foreach (var a in root.GetProperty("assets").EnumerateArray())
+            // TillerReborn.exe; older releases only have Tiller-x.y.z-win-x64.exe
+            var assets = root.GetProperty("assets").EnumerateArray().ToList();
+            var asset = assets.FirstOrDefault(a => string.Equals(a.GetProperty("name").GetString(), AssetName, StringComparison.OrdinalIgnoreCase));
+            if (asset.ValueKind == JsonValueKind.Undefined)
+                asset = assets.FirstOrDefault(a => (a.GetProperty("name").GetString() ?? "").EndsWith("-win-x64.exe", StringComparison.OrdinalIgnoreCase));
+            foreach (var a in asset.ValueKind == JsonValueKind.Undefined ? new List<JsonElement>() : new List<JsonElement> { asset })
             {
-                string name = a.GetProperty("name").GetString() ?? "";
-                if (!name.EndsWith("-win-x64.exe", StringComparison.OrdinalIgnoreCase)) continue;
                 info.AssetUrl = a.GetProperty("browser_download_url").GetString();
                 info.AssetSize = a.GetProperty("size").GetInt64();
                 if (a.TryGetProperty("digest", out var d) && d.ValueKind == JsonValueKind.String)
@@ -108,7 +141,7 @@ namespace TillerApp
             // Without GitHub's checksum the file cannot be verified: better no update than an unknown exe.
             if (string.IsNullOrEmpty(info.Sha256))
                 throw new InvalidOperationException("This release has no checksum: download it from the releases page.");
-            string exe = Environment.ProcessPath;
+            string exe = ExePath;
             string newPath = exe + ".new", oldPath = exe + ".old";
 
             try
@@ -163,9 +196,9 @@ namespace TillerApp
         /// <summary>Removes the leftovers of a previous update.</summary>
         public static void CleanUp()
         {
-            if (Environment.ProcessPath == null) return;
-            TryDelete(Environment.ProcessPath + ".old");
-            TryDelete(Environment.ProcessPath + ".new");
+            if (ExePath == null) return;
+            TryDelete(ExePath + ".old");
+            TryDelete(ExePath + ".new");
         }
 
         static void TryDelete(string path)
