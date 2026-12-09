@@ -29,12 +29,31 @@ namespace TillerApp
         public FontWeight Weight { get; set; }
     }
 
-    public class EntryRow
+    /// <summary>A row with a duration and an amount that grow while its entry runs (updated every second).</summary>
+    public class LiveRow : INotifyPropertyChanged
+    {
+        string durationText, amountText;
+        public event PropertyChangedEventHandler PropertyChanged;
+
+        public string DurationText
+        {
+            get => durationText;
+            set { if (durationText == value) return; durationText = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DurationText))); }
+        }
+
+        /// <summary>Theoretical amount (hourly rate), null = none or hidden.</summary>
+        public string AmountText
+        {
+            get => amountText;
+            set { if (amountText == value) return; amountText = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AmountText))); }
+        }
+    }
+
+    public class EntryRow : LiveRow
     {
         public string Id { get; set; }
         public string Date { get; set; }
         public string RangeText { get; set; }
-        public string DurationText { get; set; }
         public Visibility DeleteVisibility { get; set; }
         /// <summary>Project of the entry, shown when a folder is selected.</summary>
         public string ProjectName { get; set; }
@@ -42,8 +61,6 @@ namespace TillerApp
         public Visibility ProjectVisibility { get; set; }
         /// <summary>Comment of the entry (edited in the entry dialog).</summary>
         public string Note { get; set; }
-        /// <summary>Theoretical amount (hourly rate), null = none or hidden.</summary>
-        public string AmountText { get; set; }
         public bool AmountIsCost { get; set; }
     }
 
@@ -55,15 +72,13 @@ namespace TillerApp
         public UiControls.ControlAppearance Appearance { get; set; }
     }
 
-    public class TodayRow
+    public class TodayRow : LiveRow
     {
         public string Id { get; set; }
         public string Note { get; set; }
         public string Name { get; set; }
         public Brush Brush { get; set; }
         public string RangeText { get; set; }
-        public string DurationText { get; set; }
-        public string AmountText { get; set; }
         public bool AmountIsCost { get; set; }
     }
 
@@ -369,6 +384,23 @@ namespace TillerApp
                 var c = Ui.ColorOf(p?.Color);
                 Hero.Background = new LinearGradientBrush(c, Ui.Darken(c, 0.55), new Point(0, 0), new Point(1, 1));
                 TextElement.SetForeground(HeroText, Brushes.White);
+            }
+
+            // the running entry in the Today and project lists: its duration and amount grow
+            if (r != null)
+            {
+                foreach (var row in (TodayList.ItemsSource as IEnumerable<TodayRow>) ?? Enumerable.Empty<TodayRow>())
+                    if (row.Id == r.Id)
+                    {
+                        row.DurationText = Fmt.Long(now - r.Start);
+                        row.AmountText = AmountOf(r, now - (r.Start > now.Date ? r.Start : now.Date)); // today's part, as in RefreshHome
+                    }
+                foreach (var row in (EntriesList.ItemsSource as IEnumerable<EntryRow>) ?? Enumerable.Empty<EntryRow>())
+                    if (row.Id == r.Id)
+                    {
+                        row.DurationText = Fmt.Long(now - r.Start);
+                        row.AmountText = AmountOf(r, now - r.Start);
+                    }
             }
 
             // the calendar draws a running entry up to now: redraw it every minute
