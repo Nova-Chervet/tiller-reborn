@@ -599,6 +599,18 @@
                             </DockPanel>
                         </Border>
 
+                        <!-- timer widget, always on top while the app is minimised -->
+                        <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                            <DockPanel>
+                                <ui:ToggleSwitch x:Name="WidgetToggle" DockPanel.Dock="Right" VerticalAlignment="Center"
+                                                 Checked="WidgetToggle_Changed" Unchecked="WidgetToggle_Changed"/>
+                                <StackPanel>
+                                    <TextBlock Text="{Binding [WidgetTitle], Source={x:Static local:Loc.Instance}}" FontSize="14" FontWeight="SemiBold"/>
+                                    <TextBlock Text="{Binding [WidgetHint], Source={x:Static local:Loc.Instance}}" Style="{StaticResource Caption}" Margin="0,2,20,0"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
                         <Border Style="{StaticResource Card}" Margin="0,0,0,12">
                             <StackPanel>
                                 <DockPanel>

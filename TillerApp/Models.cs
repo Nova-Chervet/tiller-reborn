@@ -259,6 +259,11 @@ namespace TillerApp
         /// <summary>Colour theme of the app on this PC: "system" (default: like Windows), "dark" or "light".</summary>
         public string Theme { get; set; } = "system";
         public static readonly string[] Themes = { "dark", "light", "system" };
+        /// <summary>Show the timer widget (always on top) while the main window is minimised / in the tray.</summary>
+        public bool ShowWidget { get; set; }
+        /// <summary>Where the widget was dragged (screen units); null = bottom right of the main screen.</summary>
+        public double? WidgetLeft { get; set; }
+        public double? WidgetTop { get; set; }
         /// <summary>Look for new versions on GitHub at startup and every few hours.</summary>
         public bool CheckUpdates { get; set; } = true;
     }

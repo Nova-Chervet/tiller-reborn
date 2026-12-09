@@ -726,6 +726,7 @@ namespace TillerApp
                 CurrencyBox.Items.Add(new ComboBoxItem { Content = c, Tag = c });
             CurrencyBox.SelectedItem = CurrencyBox.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == st.Currency);
             HideAmountsToggle.IsChecked = st.HideAmounts;
+            WidgetToggle.IsChecked = st.ShowWidget;
             ThemeBox.Items.Clear();
             foreach (var th in AppSettings.Themes)
                 ThemeBox.Items.Add(new ComboBoxItem { Content = Loc.T("Theme_" + th), Tag = th });
@@ -901,6 +902,12 @@ namespace TillerApp
         {
             if (refreshing || app?.Store == null) return;
             app.UpdateSettings(app.Store.Data.Settings.StepsPerTurn, (int)MinEntrySlider.Value);
+        }
+
+        void WidgetToggle_Changed(object sender, RoutedEventArgs e)
+        {
+            if (refreshing || app?.Store == null) return;
+            app.SetShowWidget(WidgetToggle.IsChecked == true);
         }
 
         void ThemeBox_SelectionChanged(object sender, SelectionChangedEventArgs e)

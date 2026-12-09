@@ -19,6 +19,9 @@ namespace TillerApp
         TillerDevice device;
         MainWindow main;
         DialWindow dial;
+        /// <summary>Timer widget, shown while the main window is hidden (setting ShowWidget).</summary>
+        WidgetWindow widget;
+        bool widgetPlaced;
         Forms.NotifyIcon tray;
         Forms.ToolStripItem stopItem;
         Drawing.Icon iconIdle, iconRunning;
@@ -101,6 +104,17 @@ namespace TillerApp
             ApplyTheme(); // dark by default, light, or like Windows
             dial = new DialWindow();
             dial.AutoHidden += () => mode = DialMode.Closed;
+            widget = new WidgetWindow();
+            widget.OpenRequested += ShowMain;
+            widget.StopRequested += StopTimer;
+            widget.HideRequested += () => SetShowWidget(false);
+            widget.Moved += (x, y) =>
+            {
+                Store.Data.Settings.WidgetLeft = x;
+                Store.Data.Settings.WidgetTop = y;
+                Store.Save();
+            };
+            main.IsVisibleChanged += (s, a) => UpdateWidget(); // minimised / closed to the tray, or opened again
             tapTimer = new DispatcherTimer();
             tapTimer.Tick += (s, a) => FlushPendingTap();
 
@@ -670,8 +684,54 @@ namespace TillerApp
         {
             main.UpdateTimer();
             UpdateTray();
+            UpdateWidget();
             var r = Store.Running;
             dial.UpdateLive(DialRunningId(), r != null ? DateTime.Now - r.Start : (TimeSpan?)null);
+        }
+
+        /// <summary>Shows the widget (running project, time, amount) while the main window is hidden, if wanted.</summary>
+        void UpdateWidget()
+        {
+            if (widget == null) return;
+            bool show = Store.Data.Settings.ShowWidget && (!main.IsVisible || main.WindowState == WindowState.Minimized);
+            if (!show)
+            {
+                if (widget.IsVisible) widget.Hide();
+                return;
+            }
+            var r = Store.Running;
+            var now = DateTime.Now;
+            string amount = null;
+            bool cost = false;
+            if (r != null && Store.ShowAmounts)
+            {
+                var v = Store.EntryValue(r, now - r.Start);
+                if (v != null)
+                {
+                    amount = Money.Format(v.Value.Cents, v.Value.Currency);
+                    cost = v.Value.Cents < 0;
+                }
+            }
+            var p = r == null ? null : Store.Find(r.ProjectId);
+            widget.Update(Store.FullName(p), Ui.BrushOf(p?.Color), r == null ? (TimeSpan?)null : now - r.Start, amount, cost);
+            if (widget.IsVisible) return;
+            if (!widgetPlaced) widget.Place(Store.Data.Settings.WidgetLeft, Store.Data.Settings.WidgetTop); // before showing: no jump
+            widget.Show();
+            if (!widgetPlaced)
+            {
+                widget.Place(Store.Data.Settings.WidgetLeft, Store.Data.Settings.WidgetTop); // again, with its real size
+                widgetPlaced = true;
+            }
+        }
+
+        /// <summary>Widget setting (from the settings, or "Hide the widget" in its menu).</summary>
+        public void SetShowWidget(bool on)
+        {
+            if (Store.Data.Settings.ShowWidget == on) return;
+            Store.Data.Settings.ShowWidget = on;
+            Store.Save();
+            UpdateWidget();
+            main.RefreshSettings();
         }
 
         void UpdateTray()
