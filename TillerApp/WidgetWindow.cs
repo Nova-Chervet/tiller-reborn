@@ -1,6 +1,7 @@
 using System;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
@@ -54,6 +55,7 @@ namespace TillerApp
 
             dot = new Ellipse { Width = 12, Height = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
             nameText = new TextBlock { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 200 };
+            // tabular figures: the clock and the amount do not jump as the seconds change
             clockText = new TextBlock
             {
                 FontSize = 22, FontWeight = FontWeights.SemiBold,
@@ -85,6 +87,8 @@ namespace TillerApp
             };
             // room for the shadow
             Content = new Border { Padding = new Thickness(10), Child = card };
+            Typography.SetNumeralAlignment(clockText, FontNumeralAlignment.Tabular);
+            Typography.SetNumeralAlignment(amountText, FontNumeralAlignment.Tabular);
 
             var menu = new ContextMenu();
             var open = new MenuItem { Header = Loc.T("TrayOpen") };

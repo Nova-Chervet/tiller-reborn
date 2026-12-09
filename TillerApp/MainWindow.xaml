@@ -126,11 +126,12 @@
                                            Padding="26,14" FontSize="16" MinWidth="160" Click="StartStop_Click"/>
                                 <StackPanel x:Name="HeroText" VerticalAlignment="Center">
                                     <TextBlock x:Name="TimerText" FontSize="16" Opacity="0.85"/>
+                                    <!-- tabular figures: the ticking texts do not jump as the seconds change -->
                                     <TextBlock x:Name="TimerClock" Text="00:00:00" FontSize="64" FontWeight="SemiBold"
-                                               FontFamily="Segoe UI Variable Display, Segoe UI"/>
+                                               FontFamily="Segoe UI Variable Display, Segoe UI" Typography.NumeralAlignment="Tabular"/>
                                     <TextBlock x:Name="TimerAmount" FontSize="15" FontWeight="SemiBold" Opacity="0.9"
-                                               Margin="0,0,0,2" Visibility="Collapsed"/>
-                                    <TextBlock x:Name="TodayTotalText" FontSize="13" Opacity="0.75"/>
+                                               Margin="0,0,0,2" Visibility="Collapsed" Typography.NumeralAlignment="Tabular"/>
+                                    <TextBlock x:Name="TodayTotalText" FontSize="13" Opacity="0.75" Typography.NumeralAlignment="Tabular"/>
                                 </StackPanel>
                             </DockPanel>
                         </Border>
