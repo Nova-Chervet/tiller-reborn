@@ -23,6 +23,12 @@ namespace TillerApp
         /// <summary>Display order among its siblings (top level, or the projects of one folder).
         /// Ties (e.g. data from before ordering existed) fall back to creation date, then name.</summary>
         public int Position { get; set; }
+        /// <summary>Hourly rate (optional, never on a folder): Money.Income or Money.Cost; null = no rate.</summary>
+        public string RateKind { get; set; }
+        /// <summary>Amount per hour (2 decimals), with RateKind.</summary>
+        public decimal? Rate { get; set; }
+        /// <summary>ISO currency code of the rate; null = the account's default currency (Settings.Currency).</summary>
+        public string Currency { get; set; }
         /// <summary>UTC time of the last change, for sync ("last change wins").</summary>
         public DateTime? Updated { get; set; }
     }
@@ -51,6 +57,12 @@ namespace TillerApp
         public DateTime? End { get; set; }
         /// <summary>Short comment on what the time was for (max NoteMax characters), or null.</summary>
         public string Note { get; set; }
+        /// <summary>Rate this entry is valued at, copied from its project when the project's rate changed
+        /// (the hours already tracked keep their value). All null = follows the project's current rate.</summary>
+        public string RateKind { get; set; }
+        public decimal? Rate { get; set; }
+        /// <summary>Always a real code here (never "account default").</summary>
+        public string Currency { get; set; }
         /// <summary>UTC time of the last change, for sync ("last change wins").</summary>
         public DateTime? Updated { get; set; }
 
@@ -65,6 +77,85 @@ namespace TillerApp
             if (note.Length > NoteMax) note = note.Substring(0, NoteMax);
             return note.Length == 0 ? null : note;
         }
+    }
+
+    /// <summary>An hourly rate: kind (Money.Income / Money.Cost), cents per hour, currency code.</summary>
+    public class RateInfo
+    {
+        public string Kind { get; init; }
+        public long Cents { get; init; }
+        public string Currency { get; init; }
+        public bool IsCost => Kind == Money.Cost;
+        public bool SameAs(RateInfo o) => o != null && o.Kind == Kind && o.Cents == Cents && o.Currency == Currency;
+    }
+
+    /// <summary>Hourly rates and amounts. Same rules, list and limits as the website and the server:
+    /// amount of an entry = rate x duration, rounded to the cent; totals per currency (never CHF + EUR);
+    /// costs count as negative.</summary>
+    public static class Money
+    {
+        public const string Income = "income", Cost = "cost";
+        public const string DefaultCurrency = "CHF";
+        public static readonly string[] Currencies =
+            { "CHF", "EUR", "USD", "GBP", "CAD", "AUD", "JPY", "SEK", "NOK", "DKK", "PLN", "CZK", "RUB" };
+        public const decimal RateMax = 99999999.99m;
+
+        public static bool IsKind(string kind) => kind == Income || kind == Cost;
+
+        public static bool IsCurrency(string code) =>
+            code != null && code.Length == 3 && code.All(c => c >= 'A' && c <= 'Z');
+
+        public static long Cents(decimal rate) => (long)Math.Round(rate * 100m, MidpointRounding.AwayFromZero);
+
+        /// <summary>"150", "87.50", "87,5", "1'250" -> true and the rate. Empty, negative, 3 decimals, too big -> false.</summary>
+        public static bool TryParseRate(string text, out decimal rate)
+        {
+            rate = 0;
+            var s = new string((text ?? "").Where(c => !char.IsWhiteSpace(c) && c != '\'' && c != '’').ToArray()).Replace(',', '.');
+            if (s.Length == 0 || s.Count(c => c == '.') > 1 || s.Any(c => c != '.' && (c < '0' || c > '9'))) return false;
+            if (s.StartsWith(".") || s.EndsWith(".")) return false;
+            int dot = s.IndexOf('.');
+            if (dot >= 0 && s.Length - dot - 1 > 2) return false;
+            if (!decimal.TryParse(s, System.Globalization.NumberStyles.AllowDecimalPoint,
+                    System.Globalization.CultureInfo.InvariantCulture, out rate)) return false;
+            return rate <= RateMax;
+        }
+
+        /// <summary>The rate as typed in the project dialog: "150", "87.50".</summary>
+        public static string RateInput(decimal? rate) =>
+            rate == null ? "" : (rate.Value % 1 == 0 ? rate.Value.ToString("0", System.Globalization.CultureInfo.InvariantCulture)
+                                                      : rate.Value.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
+
+        /// <summary>Amount of a duration at this rate, in cents (negative for a cost).</summary>
+        public static long Value(RateInfo r, TimeSpan d)
+        {
+            var cents = (long)Math.Round(r.Cents * (decimal)Math.Max(0, d.TotalSeconds) / 3600m, MidpointRounding.AwayFromZero);
+            return r.IsCost ? -cents : cents;
+        }
+
+        public static void Add(Dictionary<string, long> totals, string currency, long cents)
+        {
+            totals.TryGetValue(currency, out var t);
+            totals[currency] = t + cents;
+        }
+
+        /// <summary>"1'250 CHF", "-42.50 CHF"; signed: "+1'250 CHF".</summary>
+        public static string Format(long cents, string currency, bool signed = false)
+        {
+            var amount = Math.Abs(cents) / 100m;
+            var text = amount.ToString(cents % 100 == 0 ? "#,0" : "#,0.00", Loc.Culture) + " " + currency;
+            return cents < 0 ? "-" + text : signed && cents > 0 ? "+" + text : text;
+        }
+
+        /// <summary>Totals per currency, "1'250 CHF · 30 EUR"; "" when there is none.</summary>
+        public static string Format(Dictionary<string, long> totals, bool signed = false) =>
+            string.Join(" · ", totals.Where(t => t.Value != 0 || totals.Count == 1)
+                .OrderBy(t => t.Key, StringComparer.Ordinal)
+                .Select(t => Format(t.Value, t.Key, signed)));
+
+        /// <summary>"150 CHF / h", "-20 CHF / h" for a cost.</summary>
+        public static string RateText(RateInfo r) =>
+            r == null ? "" : Format(r.IsCost ? -r.Cents : r.Cents, r.Currency) + " / h";
     }
 
     /// <summary>Something deleted here that the server must hear about. Kept until the next successful sync.</summary>
@@ -158,8 +249,13 @@ namespace TillerApp
         /// <summary>Entries shorter than this are discarded when the timer stops (0 = keep all).
         /// Synced with the account: the website uses the same value.</summary>
         public int MinEntrySeconds { get; set; } = 5;
-        /// <summary>UTC time MinEntrySeconds was last changed (here or, through sync, elsewhere); null = never.</summary>
+        /// <summary>UTC time the synced settings (MinEntrySeconds, Currency, HideAmounts) were last changed
+        /// (here or, through sync, elsewhere); null = never. The name stays for data.json written by older versions.</summary>
         public DateTime? MinEntryUpdated { get; set; }
+        /// <summary>Currency of the projects that do not choose one (synced with the account).</summary>
+        public string Currency { get; set; } = Money.DefaultCurrency;
+        /// <summary>Hide the amounts (hourly rates) everywhere (synced with the account).</summary>
+        public bool HideAmounts { get; set; }
         /// <summary>Look for new versions on GitHub at startup and every few hours.</summary>
         public bool CheckUpdates { get; set; } = true;
     }
@@ -223,6 +319,7 @@ namespace TillerApp
             var st = s.Data.Settings;
             st.StepsPerTurn = Math.Clamp(st.StepsPerTurn, AppSettings.MinStepsPerTurn, AppSettings.MaxStepsPerTurn);
             st.MinEntrySeconds = Math.Clamp(st.MinEntrySeconds, 0, AppSettings.MaxMinEntrySeconds);
+            if (!Money.IsCurrency(st.Currency)) st.Currency = Money.DefaultCurrency; // data from before rates existed
             if (st.TapMinMs == 0) st.TapMinMs = new AppSettings().TapMinMs; // data from before the setting existed
             st.TapMinMs = Math.Clamp(st.TapMinMs, AppSettings.MinTapMs, AppSettings.MaxTapMs);
             // a value chosen before the setting was synced counts as changed now, so it reaches the account
@@ -523,6 +620,139 @@ namespace TillerApp
             foreach (var gone in Data.Entries.Where(x => x.Id == id)) Bury(gone);
             Data.Entries.RemoveAll(e => e.Id == id);
             Commit();
+        }
+
+        // ------------------------------------------------------------ hourly rates and amounts
+        // Same rules as the website (see the API's README, "Taux horaire"): an entry without its own copy
+        // follows its project's current rate; when that rate changes, the entries without a copy get the
+        // old one first, so the hours already tracked keep their value. A project without rate shows nothing.
+
+        public bool ShowAmounts => !Data.Settings.HideAmounts;
+
+        /// <summary>Current rate of a project, or null (no rate, folder, unknown project).</summary>
+        public RateInfo ProjectRate(Project p)
+        {
+            if (p == null || p.IsFolder || !Money.IsKind(p.RateKind) || p.Rate == null) return null;
+            return new RateInfo
+            {
+                Kind = p.RateKind,
+                Cents = Money.Cents(p.Rate.Value),
+                Currency = Money.IsCurrency(p.Currency) ? p.Currency : Data.Settings.Currency,
+            };
+        }
+
+        /// <summary>Rate an entry is valued at: its own copy, else its project's; null when the project has no rate.</summary>
+        public RateInfo EntryRate(TimeEntry e)
+        {
+            var current = ProjectRate(Find(e.ProjectId));
+            if (current == null) return null;
+            if (Money.IsKind(e.RateKind) && e.Rate != null && Money.IsCurrency(e.Currency))
+                return new RateInfo { Kind = e.RateKind, Cents = Money.Cents(e.Rate.Value), Currency = e.Currency };
+            return current;
+        }
+
+        /// <summary>Amount of an entry for a duration (cents, negative for a cost), or null without rate.</summary>
+        public (long Cents, string Currency)? EntryValue(TimeEntry e, TimeSpan duration)
+        {
+            var r = EntryRate(e);
+            return r == null ? null : (Money.Value(r, duration), r.Currency);
+        }
+
+        /// <summary>Amount of all the entries of a project (of all its projects for a folder), per currency.</summary>
+        public Dictionary<string, long> ValueFor(string id)
+        {
+            var ids = IdsUnder(id);
+            var totals = new Dictionary<string, long>();
+            foreach (var e in Data.Entries)
+            {
+                if (!ids.Contains(e.ProjectId)) continue;
+                var v = EntryValue(e, (e.End ?? DateTime.Now) - e.Start);
+                if (v != null) Money.Add(totals, v.Value.Currency, v.Value.Cents);
+            }
+            return totals;
+        }
+
+        /// <summary>Amount of the time inside [from, to) (running entries up to now), per currency.</summary>
+        public Dictionary<string, long> ValueIn(DateTime from, DateTime to, DateTime now, Func<TimeEntry, bool> filter = null)
+        {
+            var totals = new Dictionary<string, long>();
+            foreach (var e in Data.Entries)
+            {
+                if (filter != null && !filter(e)) continue;
+                var start = e.Start > from ? e.Start : from;
+                var end = e.End ?? now;
+                if (end > to) end = to;
+                if (end <= start) continue;
+                var v = EntryValue(e, end - start);
+                if (v != null) Money.Add(totals, v.Value.Currency, v.Value.Cents);
+            }
+            return totals;
+        }
+
+        /// <summary>Gives the entries of a project that follow its rate a copy of `rate`. Returns how many.</summary>
+        int Freeze(string projectId, RateInfo rate, DateTime stamp)
+        {
+            int n = 0;
+            foreach (var e in Data.Entries.Where(x => x.ProjectId == projectId && !Money.IsKind(x.RateKind)))
+            {
+                e.RateKind = rate.Kind;
+                e.Rate = rate.Cents / 100m;
+                e.Currency = rate.Currency;
+                e.Updated = stamp;
+                n++;
+            }
+            return n;
+        }
+
+        /// <summary>Sets (kind = null: removes) a project's hourly rate. currency null = the account's.
+        /// The hours already tracked keep the old rate.</summary>
+        public void SetProjectRate(string id, string kind, decimal? rate, string currency)
+        {
+            var p = Find(id);
+            if (p == null || p.IsFolder) return;
+            if (!Money.IsKind(kind) || rate == null || rate < 0 || rate > Money.RateMax) { kind = null; rate = null; currency = null; }
+            else
+            {
+                rate = Math.Round(rate.Value, 2, MidpointRounding.AwayFromZero);
+                if (!Money.IsCurrency(currency)) currency = null;
+            }
+            if (p.RateKind == kind && p.Rate == rate && p.Currency == currency) return;
+            var before = ProjectRate(p);
+            var stamp = Stamp();
+            p.RateKind = kind;
+            p.Rate = rate;
+            p.Currency = currency;
+            p.Updated = stamp;
+            var after = ProjectRate(p);
+            if (before != null && after != null && !before.SameAs(after)) Freeze(p.Id, before, stamp);
+            Commit();
+        }
+
+        /// <summary>Changes the default currency (synced setting). The projects without their own currency change
+        /// with it, so their entries keep the old one. Returns false if unchanged. Saves and raises DataChanged.</summary>
+        public bool SetCurrency(string code)
+        {
+            if (!Money.IsCurrency(code) || code == Data.Settings.Currency) return false;
+            var stamp = Stamp();
+            foreach (var p in Data.Projects.Where(x => !Money.IsCurrency(x.Currency)))
+            {
+                var old = ProjectRate(p);
+                if (old != null) Freeze(p.Id, old, stamp);
+            }
+            Data.Settings.Currency = code;
+            Data.Settings.MinEntryUpdated = stamp;
+            Commit();
+            return true;
+        }
+
+        /// <summary>Hides or shows the amounts (synced setting). Returns false if unchanged. Saves and raises DataChanged.</summary>
+        public bool SetHideAmounts(bool hide)
+        {
+            if (hide == Data.Settings.HideAmounts) return false;
+            Data.Settings.HideAmounts = hide;
+            Data.Settings.MinEntryUpdated = Stamp();
+            Commit();
+            return true;
         }
     }
 

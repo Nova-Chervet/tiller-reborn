@@ -21,6 +21,11 @@ namespace TillerApp
         public bool IsFolder { get; set; }
         public string ParentId { get; set; }
         public int Position { get; set; }
+        /// <summary>Hourly rate: "income" | "cost" | null, amount, currency (null = the account's). Always sent
+        /// (null = no rate): a client that leaves them out (older version) keeps the server's.</summary>
+        public string RateKind { get; set; }
+        public decimal? Rate { get; set; }
+        public string Currency { get; set; }
         public string Created { get; set; }
         public string Updated { get; set; }
         public bool Deleted { get; set; }
@@ -33,6 +38,10 @@ namespace TillerApp
         public string Start { get; set; }
         public string End { get; set; }
         public string Note { get; set; }
+        /// <summary>Frozen copy of the rate (see Store.SetProjectRate); null = follows the project.</summary>
+        public string RateKind { get; set; }
+        public decimal? Rate { get; set; }
+        public string Currency { get; set; }
         public string Updated { get; set; }
         public bool Deleted { get; set; }
     }
@@ -41,6 +50,9 @@ namespace TillerApp
     public class SyncSettings
     {
         public int MinEntrySeconds { get; set; }
+        /// <summary>Default currency of the projects; null from a server older than the rates.</summary>
+        public string Currency { get; set; }
+        public bool? HideAmounts { get; set; }
         public string Updated { get; set; }
     }
 
@@ -225,6 +237,9 @@ namespace TillerApp
             IsFolder = p.IsFolder,
             ParentId = p.IsFolder ? null : p.ParentId,
             Position = p.Position,
+            RateKind = p.IsFolder || !Money.IsKind(p.RateKind) || p.Rate == null ? null : p.RateKind,
+            Rate = p.IsFolder || !Money.IsKind(p.RateKind) ? null : p.Rate,
+            Currency = p.IsFolder || !Money.IsKind(p.RateKind) ? null : p.Currency,
             Created = p.Created.Year < 2000 ? null : SyncClient.ToWire(p.Created), // very old data may have none
             Updated = SyncClient.ToWire(p.Updated),
         };
@@ -236,6 +251,9 @@ namespace TillerApp
             Start = SyncClient.ToWire(e.Start),
             End = SyncClient.ToWire(e.End),
             Note = e.Note ?? "", // "" = no comment (null would mean an old client: the server keeps its own)
+            RateKind = Money.IsKind(e.RateKind) ? e.RateKind : null,
+            Rate = Money.IsKind(e.RateKind) ? e.Rate : null,
+            Currency = Money.IsKind(e.RateKind) ? e.Currency : null,
             Updated = SyncClient.ToWire(e.Updated),
         };
 
@@ -262,6 +280,8 @@ namespace TillerApp
                 batches[0].Settings = new SyncSettings
                 {
                     MinEntrySeconds = Data.Settings.MinEntrySeconds,
+                    Currency = Data.Settings.Currency,
+                    HideAmounts = Data.Settings.HideAmounts,
                     Updated = SyncClient.ToWire(Data.Settings.MinEntryUpdated),
                 };
             int count = 0;
@@ -318,6 +338,10 @@ namespace TillerApp
                 local.IsFolder = rp.IsFolder;
                 local.ParentId = rp.IsFolder ? null : rp.ParentId;
                 local.Position = rp.Position;
+                bool rated = !rp.IsFolder && Money.IsKind(rp.RateKind) && rp.Rate != null;
+                local.RateKind = rated ? rp.RateKind : null;
+                local.Rate = rated ? rp.Rate : null;
+                local.Currency = rated && Money.IsCurrency(rp.Currency) ? rp.Currency : null;
                 local.Created = SyncClient.FromWire(rp.Created)?.ToLocalTime() ?? local.Created;
                 local.Updated = updated;
                 changed = true;
@@ -357,6 +381,10 @@ namespace TillerApp
                 local.Start = start.Value.ToLocalTime();
                 local.End = SyncClient.FromWire(re.End)?.ToLocalTime();
                 local.Note = TimeEntry.CleanNote(re.Note);
+                bool frozen = Money.IsKind(re.RateKind) && re.Rate != null && Money.IsCurrency(re.Currency);
+                local.RateKind = frozen ? re.RateKind : null;
+                local.Rate = frozen ? re.Rate : null;
+                local.Currency = frozen ? re.Currency : null;
                 local.Updated = updated;
                 changed = true;
             }
@@ -375,6 +403,8 @@ namespace TillerApp
             bool answerToOurs = sent != null && SyncClient.ToWire(st.MinEntryUpdated) == sent.Updated;
             if (!answerToOurs && st.MinEntryUpdated != null && st.MinEntryUpdated >= updated) return;
             st.MinEntrySeconds = Math.Clamp(rs.MinEntrySeconds, 0, AppSettings.MaxMinEntrySeconds);
+            if (Money.IsCurrency(rs.Currency)) st.Currency = rs.Currency; // null: server older than the rates
+            if (rs.HideAmounts != null) st.HideAmounts = rs.HideAmounts.Value;
             st.MinEntryUpdated = updated;
         }
 

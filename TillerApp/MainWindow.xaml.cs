@@ -42,6 +42,9 @@ namespace TillerApp
         public Visibility ProjectVisibility { get; set; }
         /// <summary>Comment of the entry (edited in the entry dialog).</summary>
         public string Note { get; set; }
+        /// <summary>Theoretical amount (hourly rate), null = none or hidden.</summary>
+        public string AmountText { get; set; }
+        public bool AmountIsCost { get; set; }
     }
 
     public class ChipRow
@@ -60,6 +63,8 @@ namespace TillerApp
         public Brush Brush { get; set; }
         public string RangeText { get; set; }
         public string DurationText { get; set; }
+        public string AmountText { get; set; }
+        public bool AmountIsCost { get; set; }
     }
 
     /// <summary>"Start with Windows" through the per-user Run registry key.</summary>
@@ -97,8 +102,15 @@ namespace TillerApp
         TaskCompletionSource<string> dialogTcs;
         string dialogColor;
         string dialogParent;
+        /// <summary>Hourly rate chosen in the project dialog: kind null = no rate; currency null = the account's.</summary>
+        string dialogRateKind;
+        decimal? dialogRate;
+        string dialogCurrency;
         /// <summary>Statistics grouped by folder instead of by project.</summary>
         bool statsByFolder;
+        /// <summary>Statistics in amounts (hourly rates) instead of time, in statsCurrency (null = the account's).</summary>
+        bool statsMoney;
+        string statsCurrency;
         /// <summary>Project to select in the list at the next refresh (e.g. just created).</summary>
         string pendingSelect;
 
@@ -232,10 +244,18 @@ namespace TillerApp
                 ProjectTotal.Text = entries.Count == 0
                     ? Loc.T("NoEntriesShort")
                     : Loc.F("TotalFmt", Fmt.Long(app.Store.TotalFor(p.Id)), entries.Count);
+            bool amounts = app.Store.ShowAmounts;
+            var value = amounts && entries.Count > 0 ? Money.Format(app.Store.ValueFor(p.Id), true) : "";
+            if (value.Length > 0) ProjectTotal.Text += " · " + value;
+            var rate = amounts ? app.Store.ProjectRate(p) : null;
+            ProjectRateText.Text = rate == null ? "" : Money.RateText(rate) + " · " + Loc.T(rate.IsCost ? "RateCost" : "RateIncome");
+            ProjectRateText.Visibility = rate == null ? Visibility.Collapsed : Visibility.Visible;
             NoEntriesText.Text = Loc.T(folder ? "NoEntriesFolder" : "NoEntries");
             NoEntriesText.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             EntriesList.ItemsSource = entries.Select(e => new EntryRow
             {
+                AmountText = AmountOf(e, (e.End ?? DateTime.Now) - e.Start),
+                AmountIsCost = app.Store.EntryRate(e)?.IsCost == true,
                 ProjectName = folder ? app.Store.Find(e.ProjectId)?.Name : null,
                 ProjectBrush = folder ? Ui.BrushOf(app.Store.Find(e.ProjectId)?.Color) : null,
                 ProjectVisibility = folder ? Visibility.Visible : Visibility.Collapsed,
@@ -270,9 +290,12 @@ namespace TillerApp
                 .Select(e =>
                 {
                     var p = app.Store.Find(e.ProjectId);
+                    var shown = (e.End ?? DateTime.Now) - (e.Start > today ? e.Start : today); // today's part
                     return new TodayRow
                     {
                         Id = e.Id,
+                        AmountText = AmountOf(e, shown),
+                        AmountIsCost = app.Store.EntryRate(e)?.IsCost == true,
                         Note = e.Note,
                         Name = app.Store.FullName(p) ?? "?",
                         Brush = Ui.BrushOf(p?.Color),
@@ -284,6 +307,14 @@ namespace TillerApp
             NothingTodayText.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
+        /// <summary>Amount of an entry for a duration ("200 CHF"), or null (no rate, or amounts hidden).</summary>
+        string AmountOf(TimeEntry e, TimeSpan duration)
+        {
+            if (!app.Store.ShowAmounts) return null;
+            var v = app.Store.EntryValue(e, duration);
+            return v == null ? null : Money.Format(v.Value.Cents, v.Value.Currency);
+        }
+
         /// <summary>Called every second: clock, hero colours, today's total.</summary>
         public void UpdateTimer()
         {
@@ -291,6 +322,14 @@ namespace TillerApp
             var now = DateTime.Now;
             double todaySeconds = Stats.Total(app.Store.Data.Entries, now.Date, now.Date.AddDays(1), now);
             TodayTotalText.Text = Loc.F("TodayTotalFmt", Fmt.Long(TimeSpan.FromSeconds(todaySeconds)));
+            if (app.Store.ShowAmounts)
+            {
+                var todayValue = Money.Format(app.Store.ValueIn(now.Date, now.Date.AddDays(1), now), true);
+                if (todayValue.Length > 0) TodayTotalText.Text += " · " + todayValue;
+            }
+            var runningAmount = r == null ? null : AmountOf(r, now - r.Start);
+            TimerAmount.Text = runningAmount ?? "";
+            TimerAmount.Visibility = runningAmount == null ? Visibility.Collapsed : Visibility.Visible;
 
             if (r == null)
             {
@@ -349,6 +388,22 @@ namespace TillerApp
             RefreshStats();
         }
 
+        void Mode_Click(object sender, RoutedEventArgs e)
+        {
+            statsMoney = (string)((FrameworkElement)sender).Tag == "money";
+            RefreshStats();
+        }
+
+        void StatsCurrency_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (refreshing || app?.Store == null) return;
+            if (StatsCurrencyBox.SelectedItem is ComboBoxItem item && (string)item.Tag != statsCurrency)
+            {
+                statsCurrency = (string)item.Tag;
+                RefreshStats();
+            }
+        }
+
         void Period_Click(object sender, RoutedEventArgs e)
         {
             periodDays = int.Parse((string)((FrameworkElement)sender).Tag);
@@ -375,42 +430,144 @@ namespace TillerApp
             else if (periodDays == 365) from = Stats.StartOfMonth(now).AddMonths(-11);
             else from = Stats.StartOfMonth(entries.Count == 0 ? now : entries.Min(x => x.Start));
 
-            var chunks = Stats.Split(entries, from, to, now)
-                .Select(c => new DayChunk { Day = c.Day, ProjectId = KeyOf(c.ProjectId), Seconds = c.Seconds })
-                .ToList();
+            // ---- time or money: the same charts in amounts (hourly rates), one currency at a time
+            // (never CHF + EUR). Costs count as negative: below the zero line in the columns.
+            var currencies = app.Store.ShowAmounts
+                ? entries.Select(e => app.Store.EntryRate(e)?.Currency).Where(c => c != null)
+                    .Distinct().OrderBy(c => c, StringComparer.Ordinal).ToList()
+                : new List<string>();
+            bool money = statsMoney && currencies.Count > 0;
+            string currency = currencies.Contains(statsCurrency) ? statsCurrency
+                : currencies.Contains(app.Store.Data.Settings.Currency) ? app.Store.Data.Settings.Currency
+                : currencies.FirstOrDefault();
+            StatsModeButtons.Visibility = currencies.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            ModeTime.Appearance = money ? UiControls.ControlAppearance.Secondary : UiControls.ControlAppearance.Primary;
+            ModeMoney.Appearance = money ? UiControls.ControlAppearance.Primary : UiControls.ControlAppearance.Secondary;
+            bool wasRefreshing = refreshing;
+            refreshing = true;
+            StatsCurrencyBox.Items.Clear();
+            foreach (var c in currencies) StatsCurrencyBox.Items.Add(new ComboBoxItem { Content = c, Tag = c });
+            StatsCurrencyBox.SelectedItem = StatsCurrencyBox.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == currency);
+            refreshing = wasRefreshing;
+            StatsCurrencyBox.Visibility = money && currencies.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+            ByProjectTitle.Text = Loc.T(money ? "ChartByProjectMoney" : "ChartByProject");
+            ByWeekdayTitle.Text = Loc.T(money ? "ChartByWeekdayMoney" : "ChartByWeekday");
+            HistoryTitle.Text = Loc.T(money ? "ChartHistoryMoney" : "ChartHistory");
+            MoneyHistoryHint.Visibility = money ? Visibility.Visible : Visibility.Collapsed;
+
+            // What a piece of an entry counts for: seconds, or signed cents in the chosen currency.
+            double Measure(TimeEntry e, double seconds)
+            {
+                if (!money) return seconds;
+                var v = app.Store.EntryValue(e, TimeSpan.FromSeconds(seconds));
+                return v != null && v.Value.Currency == currency ? v.Value.Cents : 0;
+            }
+            string F(double v) => money ? Money.Format((long)Math.Round(v), currency) : Fmt.Short(TimeSpan.FromSeconds(v));
+            string FSigned(double v) => money ? Money.Format((long)Math.Round(v), currency, true) : Fmt.Short(TimeSpan.FromSeconds(v));
+
+            // chunks of entries per day; Seconds holds the measure (seconds, or cents in money)
+            var chunks = new List<DayChunk>();
+            foreach (var e in entries)
+                foreach (var c in Stats.Split(new[] { e }, from, to, now))
+                {
+                    double m = Measure(e, c.Seconds);
+                    if (m != 0) chunks.Add(new DayChunk { Day = c.Day, ProjectId = KeyOf(c.ProjectId), Seconds = m });
+                }
             int ProjectOrder(string id) => order.FindIndex(p => p.Id == id);
             Brush BrushFor(string id) => Ui.BrushOf(app.Store.Find(id)?.Color);
             string NameFor(string id) => app.Store.Find(id)?.Name ?? "?";
 
             // ---- key figures
-            double today = Stats.Total(entries, now.Date, to, now);
-            double week = Stats.Total(entries, Stats.StartOfWeek(now), to, now);
-            double month = Stats.Total(entries, Stats.StartOfMonth(now), to, now);
             int activeDays = chunks.Select(c => c.Day).Distinct().Count();
             double average = activeDays == 0 ? 0 : chunks.Sum(c => c.Seconds) / activeDays;
             var byProject = chunks.GroupBy(c => c.ProjectId)
                 .Select(g => new { Id = g.Key, Seconds = g.Sum(c => c.Seconds) })
-                .Where(x => x.Seconds > 0)
-                .OrderByDescending(x => x.Seconds).ToList();
+                .Where(x => x.Seconds != 0)
+                .OrderByDescending(x => Math.Abs(x.Seconds)).ToList();
             var top = byProject.FirstOrDefault();
 
+            // amounts in time mode (all currencies): null when hidden or none
+            bool amounts = app.Store.ShowAmounts;
+            string ValueText(DateTime a, DateTime b, Func<TimeEntry, bool> filter = null)
+            {
+                if (!amounts) return null;
+                var text = Money.Format(app.Store.ValueIn(a, b, now, filter), true);
+                return text.Length == 0 ? null : text;
+            }
+            // money in the chosen currency inside [a, b): income, costs (negative), seconds that earned the income
+            (long Income, long Costs, double IncomeSeconds) MoneyIn(DateTime a, DateTime b)
+            {
+                long income = 0, costs = 0;
+                double incomeSeconds = 0;
+                foreach (var e in entries)
+                {
+                    var s = e.Start > a ? e.Start : a;
+                    var end = e.End ?? now;
+                    if (end > b) end = b;
+                    if (end <= s) continue;
+                    var r = app.Store.EntryRate(e);
+                    if (r == null || r.Currency != currency) continue;
+                    long v = Money.Value(r, end - s);
+                    if (r.IsCost) costs += v;
+                    else
+                    {
+                        income += v;
+                        incomeSeconds += (end - s).TotalSeconds;
+                    }
+                }
+                return (income, costs, incomeSeconds);
+            }
+            string Time(DateTime a) => Fmt.Short(TimeSpan.FromSeconds(Stats.Total(entries, a, to, now)));
+
             KpiGrid.Children.Clear();
-            KpiGrid.Children.Add(Kpi(Loc.T("Today"), Fmt.Short(TimeSpan.FromSeconds(today)), null, null));
-            KpiGrid.Children.Add(Kpi(Loc.T("ThisWeek"), Fmt.Short(TimeSpan.FromSeconds(week)), null, null));
-            KpiGrid.Children.Add(Kpi(Loc.T("ThisMonth"), Fmt.Short(TimeSpan.FromSeconds(month)), null, null));
-            KpiGrid.Children.Add(Kpi(Loc.T("DailyAverage"), Fmt.Short(TimeSpan.FromSeconds(average)), Loc.T("DailyAverageHint"), null));
+            if (money)
+            {
+                string Net(DateTime a) { var m = MoneyIn(a, to); return Money.Format(m.Income + m.Costs, currency, true); }
+                KpiGrid.Children.Add(Kpi(Loc.T("Today"), Net(now.Date), Time(now.Date), null));
+                KpiGrid.Children.Add(Kpi(Loc.T("ThisWeek"), Net(Stats.StartOfWeek(now)), Time(Stats.StartOfWeek(now)), null));
+                KpiGrid.Children.Add(Kpi(Loc.T("ThisMonth"), Net(Stats.StartOfMonth(now)), Time(Stats.StartOfMonth(now)), null));
+                KpiGrid.Children.Add(Kpi(Loc.T("DailyAverage"), FSigned(average), Loc.T("DailyAverageHint"), null));
+                var p = MoneyIn(from, to);
+                KpiGrid.Children.Add(Kpi(Loc.T("StatIncome"), Money.Format(p.Income, currency), null, null));
+                KpiGrid.Children.Add(Kpi(Loc.T("StatCosts"), Money.Format(p.Costs, currency), null, null));
+                KpiGrid.Children.Add(Kpi(Loc.T("Balance"), Money.Format(p.Income + p.Costs, currency, true), Loc.T("BalanceHint"), null));
+                // real average hourly rate: income over the hours that earned it
+                KpiGrid.Children.Add(Kpi(Loc.T("StatRealRate"),
+                    p.IncomeSeconds > 0 ? Money.Format((long)Math.Round(p.Income * 3600 / p.IncomeSeconds), currency) + " / h" : "—",
+                    Loc.T("StatRealRateHint"), null));
+            }
+            else
+            {
+                KpiGrid.Children.Add(Kpi(Loc.T("Today"), Time(now.Date), ValueText(now.Date, to), null));
+                KpiGrid.Children.Add(Kpi(Loc.T("ThisWeek"), Time(Stats.StartOfWeek(now)), ValueText(Stats.StartOfWeek(now), to), null));
+                KpiGrid.Children.Add(Kpi(Loc.T("ThisMonth"), Time(Stats.StartOfMonth(now)), ValueText(Stats.StartOfMonth(now), to), null));
+                KpiGrid.Children.Add(Kpi(Loc.T("DailyAverage"), F(average), Loc.T("DailyAverageHint"), null));
+            }
             KpiGrid.Children.Add(top == null
                 ? Kpi(Loc.T("TopProject"), "—", null, null)
-                : Kpi(Loc.T("TopProject"), NameFor(top.Id), Fmt.Short(TimeSpan.FromSeconds(top.Seconds)), BrushFor(top.Id)));
+                : Kpi(Loc.T("TopProject"), NameFor(top.Id), F(top.Seconds), BrushFor(top.Id)));
+            if (!money)
+            {
+                var balance = ValueText(from, to);
+                if (balance != null) KpiGrid.Children.Add(Kpi(Loc.T("Balance"), balance, Loc.T("BalanceHint"), null));
+            }
+            int kpiRows = KpiGrid.Children.Count > 6 ? 2 : 1;
+            KpiGrid.Rows = kpiRows;
+            KpiGrid.Columns = (KpiGrid.Children.Count + kpiRows - 1) / kpiRows;
+            foreach (var k in KpiGrid.Children.OfType<FrameworkElement>())
+                k.Margin = new Thickness(6, 0, 6, kpiRows > 1 ? 12 : 0);
 
-            // ---- time per project
+            // ---- per project
             // by project: folders with the total of their projects, their projects indented underneath
-            Charts.Bar BarFor(string id, double seconds, int level, bool isGroup) => new Charts.Bar
+            Charts.Bar BarFor(string id, double value, int level, bool isGroup) => new Charts.Bar
             {
                 Label = NameFor(id),
-                Value = seconds,
+                Value = Math.Abs(value),
                 Brush = BrushFor(id),
-                ValueText = Fmt.Short(TimeSpan.FromSeconds(seconds)),
+                ValueText = F(value),
+                Negative = value < 0,
+                // time mode: the amount of the project, or of a folder's projects (by folder: everything counted for it)
+                Amount = money ? null : ValueText(from, to, e => e.ProjectId == id || KeyOf(e.ProjectId) == id || app.Store.Find(e.ProjectId)?.ParentId == id),
                 Level = level,
                 IsGroup = isGroup
             };
@@ -422,7 +579,7 @@ namespace TillerApp
                 var groups = byProject
                     .GroupBy(x => app.Store.Find(x.Id)?.ParentId ?? x.Id)
                     .Select(g => new { Id = g.Key, Seconds = g.Sum(x => x.Seconds), Items = g.ToList() })
-                    .OrderByDescending(g => g.Seconds);
+                    .OrderByDescending(g => Math.Abs(g.Seconds));
                 foreach (var g in groups)
                 {
                     if (!app.Store.IsFolder(g.Id))
@@ -431,7 +588,7 @@ namespace TillerApp
                         continue;
                     }
                     bars.Add(BarFor(g.Id, g.Seconds, 0, true));
-                    foreach (var x in g.Items.OrderByDescending(x => x.Seconds))
+                    foreach (var x in g.Items.OrderByDescending(x => Math.Abs(x.Seconds)))
                         bars.Add(BarFor(x.Id, x.Seconds, 1, false));
                 }
             }
@@ -444,6 +601,13 @@ namespace TillerApp
                 .OrderBy(g => ProjectOrder(g.Key))
                 .Select(g => new Charts.Segment { Value = g.Sum(c => c.Seconds), Brush = BrushFor(g.Key) })
                 .ToList();
+            UIElement ColumnsChart(IList<Charts.Column> cols, double height, Func<int, bool> showLabel = null) =>
+                money ? Charts.SignedColumns(cols, height, showLabel) : Charts.Columns(cols, height, showLabel);
+            // tooltip of a column: duration, or net amount (income · costs)
+            string ColumnValue(List<Charts.Segment> segs) => !money
+                ? F(segs.Sum(s => s.Value))
+                : FSigned(segs.Sum(s => s.Value)) + "  (" + F(segs.Where(s => s.Value > 0).Sum(s => s.Value))
+                  + " · " + F(segs.Where(s => s.Value < 0).Sum(s => s.Value)) + ")";
 
             // ---- by weekday (Monday first)
             var names = Loc.Culture.DateTimeFormat.AbbreviatedDayNames; // Sunday first
@@ -461,15 +625,14 @@ namespace TillerApp
                 {
                     Label = name,
                     Segments = Segments(dayChunks),
-                    Tip = Loc.F("WeekdayTipFmt", name, Fmt.Short(TimeSpan.FromSeconds(total)),
-                        Fmt.Short(TimeSpan.FromSeconds(occurrences == 0 ? 0 : total / occurrences)))
+                    Tip = Loc.F("WeekdayTipFmt", name, FSigned(total), FSigned(occurrences == 0 ? 0 : total / occurrences))
                 });
                 bestDay = Math.Max(bestDay, total);
             }
             foreach (var col in weekdayCols) col.Strong = bestDay > 0 && Math.Abs(col.Total - bestDay) < 0.5;
             ByWeekdayChart.Content = chunks.Count == 0
                 ? (object)Ui.Caption(Loc.T("NoData"))
-                : Charts.Columns(weekdayCols, 160);
+                : ColumnsChart(weekdayCols, 160);
 
             // ---- history (days, or months for long periods)
             var historyCols = new List<Charts.Column>();
@@ -484,8 +647,7 @@ namespace TillerApp
                         Label = periodDays == 7 ? day.ToString("ddd dd", Loc.Culture) : day.Day.ToString(),
                         Segments = segs,
                         Strong = day == now.Date,
-                        Tip = Loc.F("DayTipFmt", day.ToString("dddd dd MMMM", Loc.Culture),
-                            Fmt.Short(TimeSpan.FromSeconds(segs.Sum(s => s.Value))))
+                        Tip = Loc.F("DayTipFmt", day.ToString("dddd dd MMMM", Loc.Culture), ColumnValue(segs))
                     });
                 }
             }
@@ -500,8 +662,7 @@ namespace TillerApp
                         Label = m.ToString(m.Month == 1 || periodDays == 0 && historyCols.Count == 0 ? "MMM yy" : "MMM", Loc.Culture),
                         Segments = segs,
                         Strong = m.Year == now.Year && m.Month == now.Month,
-                        Tip = Loc.F("DayTipFmt", m.ToString("MMMM yyyy", Loc.Culture),
-                            Fmt.Short(TimeSpan.FromSeconds(segs.Sum(s => s.Value))))
+                        Tip = Loc.F("DayTipFmt", m.ToString("MMMM yyyy", Loc.Culture), ColumnValue(segs))
                     });
                 }
             }
@@ -509,7 +670,7 @@ namespace TillerApp
             int last = historyCols.Count - 1;
             HistoryChart.Content = chunks.Count == 0
                 ? (object)Ui.Caption(Loc.T("NoData"))
-                : Charts.Columns(historyCols, 200, i => i % labelEvery == 0 || i == last);
+                : ColumnsChart(historyCols, 200, i => i % labelEvery == 0 || i == last);
         }
 
         static UIElement Kpi(string title, string value, string hint, Brush dot)
@@ -561,6 +722,11 @@ namespace TillerApp
             TapValue.Text = Loc.F("MsFmt", st.TapMinMs);
             RotationValue.Text = Loc.F("PerTurnFmt", st.StepsPerTurn);
             MinEntryValue.Text = st.MinEntrySeconds == 0 ? Loc.T("Off") : Loc.F("SecondsFmt", st.MinEntrySeconds);
+            CurrencyBox.Items.Clear();
+            foreach (var c in Money.Currencies.Contains(st.Currency) ? Money.Currencies : Money.Currencies.Append(st.Currency))
+                CurrencyBox.Items.Add(new ComboBoxItem { Content = c, Tag = c });
+            CurrencyBox.SelectedItem = CurrencyBox.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == st.Currency);
+            HideAmountsToggle.IsChecked = st.HideAmounts;
             try { StartupToggle.IsChecked = StartupHelper.IsEnabled(); } catch { }
             AutoUpdateToggle.IsChecked = st.CheckUpdates;
             refreshing = false;
@@ -734,6 +900,18 @@ namespace TillerApp
             app.UpdateSettings(app.Store.Data.Settings.StepsPerTurn, (int)MinEntrySlider.Value);
         }
 
+        void CurrencyBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (refreshing || app?.Store == null) return;
+            if (CurrencyBox.SelectedItem is ComboBoxItem item) app.SetCurrency((string)item.Tag);
+        }
+
+        void HideAmountsToggle_Changed(object sender, RoutedEventArgs e)
+        {
+            if (refreshing || app?.Store == null) return;
+            app.SetHideAmounts(HideAmountsToggle.IsChecked == true);
+        }
+
         void StartupToggle_Changed(object sender, RoutedEventArgs e)
         {
             if (refreshing) return;
@@ -751,8 +929,30 @@ namespace TillerApp
 
         Task<string> AskAsync(string title, string message, string input, string primary,
                               bool danger = false, string color = null,
-                              bool askParent = false, string parentId = null)
+                              bool askParent = false, string parentId = null,
+                              bool askRate = false, Project rateOf = null)
         {
+            // hourly rate (projects only)
+            DialogRatePanel.Visibility = askRate ? Visibility.Visible : Visibility.Collapsed;
+            DialogRateError.Visibility = Visibility.Collapsed;
+            if (askRate)
+            {
+                var kind = Money.IsKind(rateOf?.RateKind) && rateOf.Rate != null ? rateOf.RateKind : null;
+                DialogRateKind.Items.Clear();
+                DialogRateKind.Items.Add(new ComboBoxItem { Content = Loc.T("RateNone"), Tag = null });
+                DialogRateKind.Items.Add(new ComboBoxItem { Content = Loc.T("RateIncome"), Tag = Money.Income });
+                DialogRateKind.Items.Add(new ComboBoxItem { Content = Loc.T("RateCost"), Tag = Money.Cost });
+                DialogRateKind.SelectedItem = DialogRateKind.Items.Cast<ComboBoxItem>().First(i => (string)i.Tag == kind);
+                DialogRateBox.Text = kind == null ? "" : Money.RateInput(rateOf.Rate);
+                var own = kind == null ? null : rateOf.Currency;
+                DialogCurrency.Items.Clear();
+                DialogCurrency.Items.Add(new ComboBoxItem { Content = Loc.F("CurrencyDefaultFmt", app.Store.Data.Settings.Currency), Tag = null });
+                foreach (var c in Money.Currencies.Contains(own) || own == null ? Money.Currencies : Money.Currencies.Append(own))
+                    DialogCurrency.Items.Add(new ComboBoxItem { Content = c, Tag = c });
+                DialogCurrency.SelectedItem = DialogCurrency.Items.Cast<ComboBoxItem>().First(i => (string)i.Tag == own);
+                UpdateRateFields();
+            }
+
             // folder picker (only when there are folders to pick from)
             dialogParent = parentId;
             var folders = app.Store.Folders;
@@ -835,8 +1035,36 @@ namespace TillerApp
             tcs?.TrySetResult(result);
         }
 
+        void DialogRateKind_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateRateFields();
+
+        void UpdateRateFields()
+        {
+            bool on = (DialogRateKind.SelectedItem as ComboBoxItem)?.Tag is string;
+            DialogRateFields.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            DialogRateHint.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            DialogRateError.Visibility = Visibility.Collapsed;
+        }
+
         void DialogPrimary_Click(object sender, RoutedEventArgs e)
         {
+            if (DialogRatePanel.Visibility == Visibility.Visible)
+            {
+                dialogRateKind = (DialogRateKind.SelectedItem as ComboBoxItem)?.Tag as string;
+                dialogRate = null;
+                dialogCurrency = null;
+                if (dialogRateKind != null)
+                {
+                    if (!Money.TryParseRate(DialogRateBox.Text, out var rate))
+                    {
+                        DialogRateError.Text = Loc.T("RateInvalid");
+                        DialogRateError.Visibility = Visibility.Visible;
+                        DialogRateBox.Focus();
+                        return; // the dialog stays open
+                    }
+                    dialogRate = rate;
+                    dialogCurrency = (DialogCurrency.SelectedItem as ComboBoxItem)?.Tag as string;
+                }
+            }
             if (DialogParentPanel.Visibility == Visibility.Visible)
                 dialogParent = (DialogParent.SelectedItem as ComboBoxItem)?.Tag as string;
             CloseDialog(DialogInput.Visibility == Visibility.Visible ? DialogInput.Text : "ok");
@@ -885,9 +1113,10 @@ namespace TillerApp
             var sel = app.Store.Find(SelectedProjectId);
             string folderId = sel == null ? null : (sel.IsFolder ? sel.Id : sel.ParentId);
             var name = await AskAsync(Loc.T("NewProject"), null, "", Loc.T("Create"),
-                color: Palette.Next(app.Store.Data.Projects), askParent: true, parentId: folderId);
+                color: Palette.Next(app.Store.Data.Projects), askParent: true, parentId: folderId, askRate: true);
             if (string.IsNullOrWhiteSpace(name)) return;
             var p = app.Store.AddProject(name.Trim(), dialogColor, false, dialogParent);
+            if (dialogRateKind != null) app.Store.SetProjectRate(p.Id, dialogRateKind, dialogRate, dialogCurrency);
             app.Store.Data.LastProjectId = p.Id;
             pendingSelect = p.Id;
             ProjectsList.SelectedItem = null;
@@ -910,10 +1139,15 @@ namespace TillerApp
             var p = app.Store.Find(SelectedProjectId);
             if (p == null) return;
             var name = await AskAsync(Loc.T(p.IsFolder ? "EditFolder" : "EditProject"), null, p.Name, Loc.T("Save"),
-                color: p.Color ?? Palette.Colors[0], askParent: !p.IsFolder, parentId: p.ParentId);
+                color: p.Color ?? Palette.Colors[0], askParent: !p.IsFolder, parentId: p.ParentId,
+                askRate: !p.IsFolder, rateOf: p);
             if (string.IsNullOrWhiteSpace(name)) return;
             app.Store.UpdateProject(p.Id, name.Trim(), dialogColor);
-            if (!p.IsFolder) app.Store.MoveProject(p.Id, dialogParent);
+            if (!p.IsFolder)
+            {
+                app.Store.MoveProject(p.Id, dialogParent);
+                app.Store.SetProjectRate(p.Id, dialogRateKind, dialogRate, dialogCurrency);
+            }
             pendingSelect = p.Id;
             app.RefreshAll();
         }

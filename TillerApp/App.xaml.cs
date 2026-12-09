@@ -247,6 +247,18 @@ namespace TillerApp
             main.RefreshSettings();
         }
 
+        /// <summary>Default currency of the hourly rates, changed from the app window (synced: DataChanged schedules it).</summary>
+        public void SetCurrency(string code)
+        {
+            if (Store.SetCurrency(code)) RefreshAll();
+        }
+
+        /// <summary>Show / hide the amounts everywhere (synced).</summary>
+        public void SetHideAmounts(bool hide)
+        {
+            if (Store.SetHideAmounts(hide)) RefreshAll();
+        }
+
         /// <summary>Tap sensitivity changed from the app window.</summary>
         public void SetTapMinMs(int ms)
         {
@@ -445,6 +457,16 @@ namespace TillerApp
                 var end = e.End ?? now;
                 if (end > d.Day.AddDays(1)) end = d.Day.AddDays(1);
                 if (end > start) d.Segments.Add((start, end, ids.Contains(e.ProjectId)));
+            }
+            if (Store.ShowAmounts)
+            {
+                string Value(DateTime a, DateTime b)
+                {
+                    var text = Money.Format(Store.ValueIn(a, b, now, e => ids.Contains(e.ProjectId)), true);
+                    return text.Length == 0 ? null : text;
+                }
+                d.WeekMoney = Value(weekStart, weekStart.AddDays(7));
+                d.TodayMoney = Value(d.Day, d.Day.AddDays(1));
             }
 
             insightsFrom = from;

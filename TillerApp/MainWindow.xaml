@@ -33,6 +33,21 @@
             <Setter Property="Opacity" Value="0.6"/>
             <Setter Property="TextWrapping" Value="Wrap"/>
         </Style>
+        <!-- theoretical amount (hourly rate) under a duration: hidden when empty, costs in red -->
+        <Style x:Key="Amount" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Opacity" Value="0.65"/>
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding AmountText}" Value="{x:Null}">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding AmountIsCost}" Value="True">
+                    <Setter Property="Foreground" Value="#E57373"/>
+                    <Setter Property="Opacity" Value="1"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
     </ui:FluentWindow.Resources>
 
     <Grid>
@@ -113,6 +128,8 @@
                                     <TextBlock x:Name="TimerText" FontSize="16" Opacity="0.85"/>
                                     <TextBlock x:Name="TimerClock" Text="00:00:00" FontSize="64" FontWeight="SemiBold"
                                                FontFamily="Segoe UI Variable Display, Segoe UI"/>
+                                    <TextBlock x:Name="TimerAmount" FontSize="15" FontWeight="SemiBold" Opacity="0.9"
+                                               Margin="0,0,0,2" Visibility="Collapsed"/>
                                     <TextBlock x:Name="TodayTotalText" FontSize="13" Opacity="0.75"/>
                                 </StackPanel>
                             </DockPanel>
@@ -168,8 +185,10 @@
                                                            TextTrimming="CharacterEllipsis" MaxWidth="340" HorizontalAlignment="Left" VerticalAlignment="Center"/>
                                                 <TextBlock Grid.Column="3" Text="{Binding RangeText}" Opacity="0.6"
                                                            VerticalAlignment="Center" Margin="12,0"/>
-                                                <TextBlock Grid.Column="4" Text="{Binding DurationText}" FontWeight="SemiBold"
-                                                           HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                <StackPanel Grid.Column="4" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding DurationText}" FontWeight="SemiBold" HorizontalAlignment="Right"/>
+                                                    <TextBlock Text="{Binding AmountText}" Style="{StaticResource Amount}"/>
+                                                </StackPanel>
                                                 <ui:Button Grid.Column="5" HorizontalAlignment="Right" Icon="{ui:SymbolIcon Edit20}" Appearance="Transparent"
                                                            Padding="4" Tag="{Binding Id}" Click="EditEntry_Click"
                                                            ToolTip="{Binding [EditEntry], Source={x:Static local:Loc.Instance}}"/>
@@ -276,6 +295,7 @@
                                             <TextBlock x:Name="ProjectTitle" FontSize="24" FontWeight="SemiBold"
                                                        TextTrimming="CharacterEllipsis"/>
                                             <TextBlock x:Name="ProjectTotal" Style="{StaticResource Caption}" Margin="0,2,0,0"/>
+                                            <TextBlock x:Name="ProjectRateText" Style="{StaticResource Caption}" Visibility="Collapsed"/>
                                         </StackPanel>
                                     </DockPanel>
 
@@ -313,8 +333,10 @@
                                                         <TextBlock Text="{Binding Note}" Opacity="0.75" FontSize="13"
                                                                    TextTrimming="CharacterEllipsis" MaxWidth="340" HorizontalAlignment="Left" VerticalAlignment="Center"/>
                                                     </DockPanel>
-                                                    <TextBlock Grid.Column="2" Text="{Binding DurationText}" FontWeight="SemiBold"
-                                                               VerticalAlignment="Center" Margin="12,0"/>
+                                                    <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="12,0">
+                                                        <TextBlock Text="{Binding DurationText}" FontWeight="SemiBold" HorizontalAlignment="Right"/>
+                                                        <TextBlock Text="{Binding AmountText}" Style="{StaticResource Amount}"/>
+                                                    </StackPanel>
                                                     <!-- the pencil opens the entry dialog (start, end, comment) -->
                                                     <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
                                                         <ui:Button Margin="0,0,2,0" Icon="{ui:SymbolIcon Edit20}" Appearance="Transparent"
@@ -340,6 +362,15 @@
                     <StackPanel Margin="0,0,20,0">
                         <DockPanel Margin="2,0,0,18">
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <!-- time or amounts (hourly rates): only when some project has a rate -->
+                                <StackPanel x:Name="StatsModeButtons" Orientation="Horizontal" Margin="0,0,18,0">
+                                    <ui:Button x:Name="ModeTime" Tag="time" Margin="0,0,6,0" Click="Mode_Click"
+                                               Content="{Binding [ModeTime], Source={x:Static local:Loc.Instance}}"/>
+                                    <ui:Button x:Name="ModeMoney" Tag="money" Click="Mode_Click"
+                                               Content="{Binding [ModeMoney], Source={x:Static local:Loc.Instance}}"/>
+                                    <ComboBox x:Name="StatsCurrencyBox" MinWidth="90" Margin="6,0,0,0" Visibility="Collapsed"
+                                              SelectionChanged="StatsCurrency_SelectionChanged"/>
+                                </StackPanel>
                                 <StackPanel x:Name="GroupButtons" Orientation="Horizontal" Margin="0,0,18,0">
                                     <ui:Button x:Name="GroupByProject" Tag="projects" Margin="0,0,6,0" Click="Group_Click"
                                                Content="{Binding [GroupProjects], Source={x:Static local:Loc.Instance}}"/>
@@ -368,15 +399,13 @@
                             </Grid.ColumnDefinitions>
                             <Border Style="{StaticResource Card}" Margin="0,0,8,16">
                                 <StackPanel>
-                                    <TextBlock Text="{Binding [ChartByProject], Source={x:Static local:Loc.Instance}}"
-                                               Style="{StaticResource SectionTitle}"/>
+                                    <TextBlock x:Name="ByProjectTitle" Style="{StaticResource SectionTitle}"/>
                                     <ContentControl x:Name="ByProjectChart"/>
                                 </StackPanel>
                             </Border>
                             <Border Grid.Column="1" Style="{StaticResource Card}" Margin="8,0,0,16">
                                 <StackPanel>
-                                    <TextBlock Text="{Binding [ChartByWeekday], Source={x:Static local:Loc.Instance}}"
-                                               Style="{StaticResource SectionTitle}"/>
+                                    <TextBlock x:Name="ByWeekdayTitle" Style="{StaticResource SectionTitle}"/>
                                     <ContentControl x:Name="ByWeekdayChart"/>
                                 </StackPanel>
                             </Border>
@@ -384,9 +413,10 @@
 
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="{Binding [ChartHistory], Source={x:Static local:Loc.Instance}}"
-                                           Style="{StaticResource SectionTitle}"/>
+                                <TextBlock x:Name="HistoryTitle" Style="{StaticResource SectionTitle}"/>
                                 <ContentControl x:Name="HistoryChart"/>
+                                <TextBlock x:Name="MoneyHistoryHint" Style="{StaticResource Caption}" Margin="0,10,0,0"
+                                           Visibility="Collapsed" Text="{Binding [MoneyHistoryHint], Source={x:Static local:Loc.Instance}}"/>
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -523,6 +553,24 @@
                                 <Slider x:Name="MinEntrySlider" Minimum="0" Maximum="60" TickFrequency="1"
                                         IsSnapToTickEnabled="True"
                                         ValueChanged="MinEntrySlider_ValueChanged"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- amounts (hourly rates of the projects), synced with the account -->
+                        <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="{Binding [AmountsTitle], Source={x:Static local:Loc.Instance}}" FontSize="14" FontWeight="SemiBold"/>
+                                <TextBlock Text="{Binding [AmountsHint], Source={x:Static local:Loc.Instance}}" Style="{StaticResource Caption}" Margin="0,2,0,16"/>
+                                <DockPanel Margin="0,0,0,14">
+                                    <ComboBox x:Name="CurrencyBox" DockPanel.Dock="Right" MinWidth="120"
+                                              SelectionChanged="CurrencyBox_SelectionChanged"/>
+                                    <TextBlock Text="{Binding [DefaultCurrency], Source={x:Static local:Loc.Instance}}" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <DockPanel>
+                                    <ui:ToggleSwitch x:Name="HideAmountsToggle" DockPanel.Dock="Right" VerticalAlignment="Center"
+                                                     Checked="HideAmountsToggle_Changed" Unchecked="HideAmountsToggle_Changed"/>
+                                    <TextBlock Text="{Binding [HideAmounts], Source={x:Static local:Loc.Instance}}" VerticalAlignment="Center"/>
+                                </DockPanel>
                             </StackPanel>
                         </Border>
 
@@ -666,6 +714,20 @@
                         <TextBlock Text="{Binding [Color], Source={x:Static local:Loc.Instance}}"
                                    Style="{StaticResource Caption}" Margin="0,0,0,8"/>
                         <WrapPanel x:Name="DialogColors"/>
+                    </StackPanel>
+                    <!-- hourly rate of a project (optional) -->
+                    <StackPanel x:Name="DialogRatePanel" Margin="0,10,0,0">
+                        <TextBlock Text="{Binding [RateTitle], Source={x:Static local:Loc.Instance}}" Style="{StaticResource Caption}" Margin="0,0,0,8"/>
+                        <ComboBox x:Name="DialogRateKind" HorizontalAlignment="Stretch"
+                                  SelectionChanged="DialogRateKind_SelectionChanged"/>
+                        <DockPanel x:Name="DialogRateFields" Margin="0,8,0,0">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding [PerHour], Source={x:Static local:Loc.Instance}}" VerticalAlignment="Center" Opacity="0.7" Margin="10,0,0,0"/>
+                            <ComboBox x:Name="DialogCurrency" DockPanel.Dock="Right" MinWidth="130" Margin="8,0,0,0"/>
+                            <ui:TextBox x:Name="DialogRateBox" PlaceholderText="150.00"/>
+                        </DockPanel>
+                        <TextBlock x:Name="DialogRateHint" Text="{Binding [RateHint], Source={x:Static local:Loc.Instance}}" Style="{StaticResource Caption}" Margin="0,6,0,0"/>
+                        <TextBlock x:Name="DialogRateError" Foreground="#E57373" TextWrapping="Wrap" Margin="0,6,0,0"
+                                   Visibility="Collapsed"/>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,24,0,0">
                         <ui:Button x:Name="DialogCancel" MinWidth="110" Margin="0,0,8,0" IsCancel="True"

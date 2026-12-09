@@ -40,6 +40,8 @@ namespace TillerApp
         /// <summary>Seconds on the project (Mine) and on all projects (All).</summary>
         public double TodayMine, TodayAll, WeekMine, WeekAll;
         public double[] DayMine = new double[7], DayAll = new double[7];
+        /// <summary>Theoretical amounts of the project (hourly rates), today and this week; null = none or hidden.</summary>
+        public string TodayMoney, WeekMoney;
         /// <summary>Today's entries, clipped to today; Mine = on this project.</summary>
         public List<(DateTime Start, DateTime End, bool Mine)> Segments = new List<(DateTime, DateTime, bool)>();
     }
@@ -185,7 +187,7 @@ namespace TillerApp
             AddText(d.Name, 22, White, 48, FontWeights.SemiBold);
 
             // Today
-            AddText(Loc.T("Today").ToUpper(Loc.Culture), 11, Grey, 86, FontWeights.SemiBold);
+            AddHeader(Loc.T("Today").ToUpper(Loc.Culture), d.TodayMoney, 86);
             AddPair(d.TodayMine, d.TodayAll, brush, 100);
 
             // timeline of the day: 8:00-18:00, widened to the entries outside these hours
@@ -209,7 +211,7 @@ namespace TillerApp
             AddLabel($"{h1}:00", 10, Grey, L + W - 60, 145, 60, TextAlignment.Right);
 
             // This week: one bar per day, the project's share in its colour
-            AddText(Loc.T("ThisWeek").ToUpper(Loc.Culture), 11, Grey, 166, FontWeights.SemiBold);
+            AddHeader(Loc.T("ThisWeek").ToUpper(Loc.Culture), d.WeekMoney, 166);
             AddPair(d.WeekMine, d.WeekAll, brush, 180);
             double max = Math.Max(1, d.DayAll.Max());
             const double baseY = 262, maxH = 44, bw = 14;
@@ -412,9 +414,32 @@ namespace TillerApp
             canvas.Children.Add(tb);
         }
 
-        void AddText(string text, double size, Brush brush, double top, FontWeight weight)
+        /// <summary>Section title ("TODAY"), followed by the amount of the project (hourly rate) when there is one.</summary>
+        void AddHeader(string title, string amount, double top)
         {
             const double w = 250;
+            var tb = new TextBlock
+            {
+                FontFamily = new FontFamily("Segoe UI"),
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                TextAlignment = TextAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Width = w
+            };
+            tb.Inlines.Add(new Run(title) { Foreground = Grey });
+            if (amount != null)
+            {
+                tb.Inlines.Add(new Run("  ·  ") { Foreground = Grey });
+                tb.Inlines.Add(new Run(amount) { Foreground = White });
+            }
+            Canvas.SetLeft(tb, (S - w) / 2);
+            Canvas.SetTop(tb, top);
+            canvas.Children.Add(tb);
+        }
+
+        void AddText(string text, double size, Brush brush, double top, FontWeight weight, double w = 250)
+        {
             var tb = new TextBlock
             {
                 Text = text,
