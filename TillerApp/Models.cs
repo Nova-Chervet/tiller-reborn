@@ -256,6 +256,9 @@ namespace TillerApp
         public string Currency { get; set; } = Money.DefaultCurrency;
         /// <summary>Hide the amounts (hourly rates) everywhere (synced with the account).</summary>
         public bool HideAmounts { get; set; }
+        /// <summary>Colour theme of the app on this PC: "system" (default: like Windows), "dark" or "light".</summary>
+        public string Theme { get; set; } = "system";
+        public static readonly string[] Themes = { "dark", "light", "system" };
         /// <summary>Look for new versions on GitHub at startup and every few hours.</summary>
         public bool CheckUpdates { get; set; } = true;
     }
@@ -320,6 +323,7 @@ namespace TillerApp
             st.StepsPerTurn = Math.Clamp(st.StepsPerTurn, AppSettings.MinStepsPerTurn, AppSettings.MaxStepsPerTurn);
             st.MinEntrySeconds = Math.Clamp(st.MinEntrySeconds, 0, AppSettings.MaxMinEntrySeconds);
             if (!Money.IsCurrency(st.Currency)) st.Currency = Money.DefaultCurrency; // data from before rates existed
+            if (!AppSettings.Themes.Contains(st.Theme)) st.Theme = "system"; // data from before the setting existed
             if (st.TapMinMs == 0) st.TapMinMs = new AppSettings().TapMinMs; // data from before the setting existed
             st.TapMinMs = Math.Clamp(st.TapMinMs, AppSettings.MinTapMs, AppSettings.MaxTapMs);
             // a value chosen before the setting was synced counts as changed now, so it reaches the account

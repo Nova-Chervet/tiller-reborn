@@ -118,7 +118,6 @@ namespace TillerApp
         {
             InitializeComponent();
             this.app = app;
-            Wpf.Ui.Appearance.SystemThemeWatcher.Watch(this);
 
             var v = typeof(App).Assembly.GetName().Version;
             VersionText.Text = Loc.F("VersionFmt", v == null ? "?" : v.ToString(3));
@@ -727,6 +726,10 @@ namespace TillerApp
                 CurrencyBox.Items.Add(new ComboBoxItem { Content = c, Tag = c });
             CurrencyBox.SelectedItem = CurrencyBox.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == st.Currency);
             HideAmountsToggle.IsChecked = st.HideAmounts;
+            ThemeBox.Items.Clear();
+            foreach (var th in AppSettings.Themes)
+                ThemeBox.Items.Add(new ComboBoxItem { Content = Loc.T("Theme_" + th), Tag = th });
+            ThemeBox.SelectedItem = ThemeBox.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == st.Theme);
             try { StartupToggle.IsChecked = StartupHelper.IsEnabled(); } catch { }
             AutoUpdateToggle.IsChecked = st.CheckUpdates;
             refreshing = false;
@@ -898,6 +901,12 @@ namespace TillerApp
         {
             if (refreshing || app?.Store == null) return;
             app.UpdateSettings(app.Store.Data.Settings.StepsPerTurn, (int)MinEntrySlider.Value);
+        }
+
+        void ThemeBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (refreshing || app?.Store == null) return;
+            if (ThemeBox.SelectedItem is ComboBoxItem item) app.SetTheme((string)item.Tag);
         }
 
         void CurrencyBox_SelectionChanged(object sender, SelectionChangedEventArgs e)

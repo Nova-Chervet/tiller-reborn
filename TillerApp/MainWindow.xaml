@@ -43,7 +43,7 @@
                     <Setter Property="Visibility" Value="Collapsed"/>
                 </DataTrigger>
                 <DataTrigger Binding="{Binding AmountIsCost}" Value="True">
-                    <Setter Property="Foreground" Value="#E57373"/>
+                    <Setter Property="Foreground" Value="{DynamicResource SystemFillColorCriticalBrush}"/>
                     <Setter Property="Opacity" Value="1"/>
                 </DataTrigger>
             </Style.Triggers>
@@ -448,6 +448,18 @@
                             </DockPanel>
                         </Border>
 
+                        <!-- theme (this PC only) -->
+                        <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                            <DockPanel>
+                                <ComboBox x:Name="ThemeBox" DockPanel.Dock="Right" Width="180" VerticalAlignment="Center"
+                                          SelectionChanged="ThemeBox_SelectionChanged"/>
+                                <StackPanel>
+                                    <TextBlock Text="{Binding [ThemeTitle], Source={x:Static local:Loc.Instance}}" FontSize="14" FontWeight="SemiBold"/>
+                                    <TextBlock Text="{Binding [ThemeHint], Source={x:Static local:Loc.Instance}}" Style="{StaticResource Caption}" Margin="0,2,0,0"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
                         <Border Style="{StaticResource Card}" Margin="0,0,0,12">
                             <StackPanel>
                                 <TextBlock Text="{Binding [Account], Source={x:Static local:Loc.Instance}}"
@@ -726,7 +738,7 @@
                             <ui:TextBox x:Name="DialogRateBox" PlaceholderText="150.00"/>
                         </DockPanel>
                         <TextBlock x:Name="DialogRateHint" Text="{Binding [RateHint], Source={x:Static local:Loc.Instance}}" Style="{StaticResource Caption}" Margin="0,6,0,0"/>
-                        <TextBlock x:Name="DialogRateError" Foreground="#E57373" TextWrapping="Wrap" Margin="0,6,0,0"
+                        <TextBlock x:Name="DialogRateError" Foreground="{DynamicResource SystemFillColorCriticalBrush}" TextWrapping="Wrap" Margin="0,6,0,0"
                                    Visibility="Collapsed"/>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,24,0,0">

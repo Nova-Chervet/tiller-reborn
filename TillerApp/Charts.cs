@@ -120,7 +120,7 @@ namespace TillerApp
                     TextAlignment = TextAlignment.Right,
                     Margin = new Thickness(10, 0, 0, 0)
                 };
-                if (b.Negative) value.Foreground = CostBrush;
+                if (b.Negative) value.SetResourceReference(TextBlock.ForegroundProperty, "SystemFillColorCriticalBrush"); // red in both themes
                 if (b.Amount != null)
                 {
                     value.Inlines.Add(new System.Windows.Documents.LineBreak());
@@ -133,8 +133,6 @@ namespace TillerApp
             }
             return panel;
         }
-
-        static readonly Brush CostBrush = new SolidColorBrush(Color.FromRgb(0xE5, 0x73, 0x73));
 
         /// <summary>Columns of signed values (amounts): positive segments stacked up from a zero line, negative
         /// ones (costs, paler) down from it, on one scale. A dash marks the net of a column that has both.</summary>

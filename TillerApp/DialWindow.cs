@@ -53,13 +53,30 @@ namespace TillerApp
         const double Size = 530;       // size on screen: the drawing is scaled up to it
         const double DotRadius = 160;  // radius of the ring
 
-        static readonly Brush Bg = new SolidColorBrush(Color.FromArgb(235, 28, 28, 34));
-        static readonly Brush DotIdle = new SolidColorBrush(Color.FromArgb(255, 110, 110, 125));
-        static readonly Brush Accent = new SolidColorBrush(Color.FromArgb(255, 79, 195, 247));
-        static readonly Brush Green = new SolidColorBrush(Color.FromArgb(255, 46, 204, 113));
-        static readonly Brush White = Brushes.White;
-        static readonly Brush Grey = new SolidColorBrush(Color.FromArgb(255, 160, 160, 172));
-        static readonly Brush Track = new SolidColorBrush(Color.FromArgb(255, 58, 58, 68));
+        // Colours of the dial, dark or light like the app (read at each drawing: the theme may change,
+        // also by itself when it follows Windows). Fg = main text.
+        static bool Light => Wpf.Ui.Appearance.ApplicationThemeManager.GetAppTheme() == Wpf.Ui.Appearance.ApplicationTheme.Light;
+        static Brush Rgb(byte a, byte r, byte g, byte b)
+        {
+            var brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
+            brush.Freeze();
+            return brush;
+        }
+        static readonly Brush BgDark = Rgb(235, 28, 28, 34), BgLight = Rgb(242, 249, 249, 251);
+        static readonly Brush DotIdleDark = Rgb(255, 110, 110, 125), DotIdleLight = Rgb(255, 172, 172, 184);
+        static readonly Brush AccentDark = Rgb(255, 79, 195, 247), AccentLight = Rgb(255, 0, 95, 184);
+        static readonly Brush GreenDark = Rgb(255, 46, 204, 113), GreenLight = Rgb(255, 16, 140, 60);
+        static readonly Brush FgDark = Brushes.White, FgLight = Rgb(255, 27, 27, 30);
+        static readonly Brush GreyDark = Rgb(255, 160, 160, 172), GreyLight = Rgb(255, 96, 96, 108);
+        static readonly Brush TrackDark = Rgb(255, 58, 58, 68), TrackLight = Rgb(255, 222, 222, 230);
+        static readonly Brush EdgeLight = Rgb(40, 0, 0, 0);
+        static Brush Bg => Light ? BgLight : BgDark;
+        static Brush DotIdle => Light ? DotIdleLight : DotIdleDark;
+        static Brush Accent => Light ? AccentLight : AccentDark;
+        static Brush Green => Light ? GreenLight : GreenDark;
+        static Brush Fg => Light ? FgLight : FgDark;
+        static Brush Grey => Light ? GreyLight : GreyDark;
+        static Brush Track => Light ? TrackLight : TrackDark;
 
         readonly Canvas canvas;
         readonly DispatcherTimer hideTimer;
@@ -159,7 +176,7 @@ namespace TillerApp
             }
 
             AddText(title, 15, Grey, S / 2 - 74, FontWeights.Normal);
-            AddText(value, 44, White, S / 2 - 46, FontWeights.SemiBold);
+            AddText(value, 44, Fg, S / 2 - 46, FontWeights.SemiBold);
             AddText(hint, 13, Accent, S / 2 + 26, FontWeights.Normal);
             ShowFor(seconds);
         }
@@ -168,7 +185,7 @@ namespace TillerApp
         {
             showingSelection = false;
             DrawBase();
-            AddText(title, 26, White, S / 2 - 40, FontWeights.SemiBold);
+            AddText(title, 26, Fg, S / 2 - 40, FontWeights.SemiBold);
             AddText(subtitle, 16, Grey, S / 2 + 6, FontWeights.Normal);
             ShowFor(2.5);
         }
@@ -184,7 +201,7 @@ namespace TillerApp
             var brush = d.Brush ?? Accent;
             const double W = 220, L = (S - W) / 2;
 
-            AddText(d.Name, 22, White, 48, FontWeights.SemiBold);
+            AddText(d.Name, 22, Fg, 48, FontWeights.SemiBold);
 
             // Today
             AddHeader(Loc.T("Today").ToUpper(Loc.Culture), d.TodayMoney, 86);
@@ -229,7 +246,7 @@ namespace TillerApp
                 }
                 string name = dayNames[(k + 1) % 7].TrimEnd('.');
                 if (name.Length > 2) name = name.Substring(0, 2);
-                AddLabel(name, 10, k == d.TodayIndex ? White : Grey, cx - 15, 265, 30, TextAlignment.Center);
+                AddLabel(name, 10, k == d.TodayIndex ? Fg : Grey, cx - 15, 265, 30, TextAlignment.Center);
             }
 
             AddText(d.WeekAll > 0
@@ -244,7 +261,8 @@ namespace TillerApp
         void DrawBase()
         {
             canvas.Children.Clear();
-            var bg = new Ellipse { Width = S, Height = S, Fill = Bg };
+            // light: a thin edge, so the disc stands out on a light desktop
+            var bg = new Ellipse { Width = S, Height = S, Fill = Bg, Stroke = Light ? EdgeLight : null, StrokeThickness = 1 };
             canvas.Children.Add(bg);
         }
 
@@ -270,14 +288,14 @@ namespace TillerApp
                 {
                     // folder: ring in its colour, filled when selected; green ring if one of its projects runs
                     dot.Fill = sel ? (it.Brush ?? Accent) : Brushes.Transparent;
-                    dot.Stroke = run ? Green : (sel ? White : (it.Brush ?? DotIdle));
+                    dot.Stroke = run ? Green : (sel ? Fg : (it.Brush ?? DotIdle));
                     dot.StrokeThickness = run ? 3 : (sel ? 2 : 3);
                 }
                 else
                 {
                     dot.Fill = it.Hollow ? (sel ? Accent : Brushes.Transparent) : (it.Brush ?? (sel ? Accent : DotIdle));
                     // running project: green ring around its colour
-                    dot.Stroke = run ? Green : (sel ? White : (it.Hollow ? DotIdle : null));
+                    dot.Stroke = run ? Green : (sel ? Fg : (it.Hollow ? DotIdle : null));
                     dot.StrokeThickness = run ? 3 : (sel || it.Hollow ? 2 : 0);
                 }
                 Canvas.SetLeft(dot, S / 2 + DotRadius * Math.Cos(a) - d / 2);
@@ -293,7 +311,7 @@ namespace TillerApp
                 AddText(items[(index - 1 + n) % n].Name, 13, Grey, S / 2 - 78, FontWeights.Normal);
                 AddText(items[(index + 1) % n].Name, 13, Grey, S / 2 + 62, FontWeights.Normal);
             }
-            AddText(cur.Name, 28, White, S / 2 - 46, FontWeights.SemiBold);
+            AddText(cur.Name, 28, Fg, S / 2 - 46, FontWeights.SemiBold);
 
             if (cur.Id == runningId && elapsed.HasValue)
                 AddText(Loc.F("DialRunningFmt", Fmt.Clock(elapsed.Value)), 15, Green, S / 2 + 2, FontWeights.Normal);
@@ -431,7 +449,7 @@ namespace TillerApp
             if (amount != null)
             {
                 tb.Inlines.Add(new Run("  ·  ") { Foreground = Grey });
-                tb.Inlines.Add(new Run(amount) { Foreground = White });
+                tb.Inlines.Add(new Run(amount) { Foreground = Fg });
             }
             Canvas.SetLeft(tb, (S - w) / 2);
             Canvas.SetTop(tb, top);

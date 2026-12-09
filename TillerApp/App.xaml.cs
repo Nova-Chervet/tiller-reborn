@@ -97,8 +97,8 @@ namespace TillerApp
                 MessageBox.Show(Loc.F("LoadError", Store.LoadError.Value.Message, Store.LoadError.Value.Backup),
                     "Tiller Reborn", MessageBoxButton.OK, MessageBoxImage.Warning);
 
-            Wpf.Ui.Appearance.ApplicationThemeManager.ApplySystemTheme(); // light/dark like Windows
             main = new MainWindow(this);
+            ApplyTheme(); // dark by default, light, or like Windows
             dial = new DialWindow();
             dial.AutoHidden += () => mode = DialMode.Closed;
             tapTimer = new DispatcherTimer();
@@ -245,6 +245,61 @@ namespace TillerApp
             if (minEntryChanged) ScheduleSync(); // the website uses the same value
             device.SetStepsPerTurn(st.StepsPerTurn);
             main.RefreshSettings();
+        }
+
+        /// <summary>Colour theme chosen in the settings (this PC only, not synced).</summary>
+        public void SetTheme(string theme)
+        {
+            if (!AppSettings.Themes.Contains(theme) || theme == Store.Data.Settings.Theme) return;
+            Store.Data.Settings.Theme = theme;
+            Store.Save();
+            ApplyTheme();
+            main.RefreshSettings();
+        }
+
+        /// <summary>Is the main window following the Windows theme (SystemThemeWatcher)?</summary>
+        bool themeWatched;
+
+        /// <summary>Applies Settings.Theme: dark, light, or the Windows theme (followed while it changes).
+        /// WPF-UI refuses to stop watching a window that is not loaded yet (it starts in the notification area):
+        /// the watching changes once it is.</summary>
+        void ApplyTheme()
+        {
+            var setting = Store.Data.Settings.Theme;
+            if (setting == "system") Wpf.Ui.Appearance.ApplicationThemeManager.ApplySystemTheme();
+            else
+                Wpf.Ui.Appearance.ApplicationThemeManager.Apply(setting == "light"
+                    ? Wpf.Ui.Appearance.ApplicationTheme.Light
+                    : Wpf.Ui.Appearance.ApplicationTheme.Dark);
+
+            bool watch = setting == "system";
+            if (watch != themeWatched)
+            {
+                if (main.IsLoaded) SetThemeWatch(watch);
+                else
+                {
+                    main.Loaded -= OnMainLoadedTheme; // once, even if the theme changes again before
+                    main.Loaded += OnMainLoadedTheme;
+                }
+            }
+            // the Mica backdrop of the window follows the theme (once loaded, it is drawn with the current one)
+            if (main.IsLoaded)
+                Wpf.Ui.Appearance.WindowBackgroundManager.UpdateBackground(main,
+                    Wpf.Ui.Appearance.ApplicationThemeManager.GetAppTheme(), Wpf.Ui.Controls.WindowBackdropType.Mica);
+        }
+
+        void OnMainLoadedTheme(object sender, RoutedEventArgs e)
+        {
+            main.Loaded -= OnMainLoadedTheme;
+            SetThemeWatch(Store.Data.Settings.Theme == "system");
+        }
+
+        void SetThemeWatch(bool watch)
+        {
+            if (watch == themeWatched) return;
+            if (watch) Wpf.Ui.Appearance.SystemThemeWatcher.Watch(main);
+            else Wpf.Ui.Appearance.SystemThemeWatcher.UnWatch(main);
+            themeWatched = watch;
         }
 
         /// <summary>Default currency of the hourly rates, changed from the app window (synced: DataChanged schedules it).</summary>
