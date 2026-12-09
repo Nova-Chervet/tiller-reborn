@@ -23,11 +23,12 @@ namespace TillerApp
         /// <summary>Display order among its siblings (top level, or the projects of one folder).
         /// Ties (e.g. data from before ordering existed) fall back to creation date, then name.</summary>
         public int Position { get; set; }
-        /// <summary>Hourly rate (optional, never on a folder): Money.Income or Money.Cost; null = no rate.</summary>
+        /// <summary>Hourly rate (optional): Money.Income or Money.Cost; null = none of its own (a project then takes
+        /// its folder's); Money.None (projects) = no amount, even in a folder with a rate.</summary>
         public string RateKind { get; set; }
         /// <summary>Amount per hour (2 decimals), with RateKind.</summary>
         public decimal? Rate { get; set; }
-        /// <summary>ISO currency code of the rate; null = the account's default currency (Settings.Currency).</summary>
+        /// <summary>ISO currency code of the rate; null = the folder's, else the account's (Settings.Currency).</summary>
         public string Currency { get; set; }
         /// <summary>UTC time of the last change, for sync ("last change wins").</summary>
         public DateTime? Updated { get; set; }
@@ -85,6 +86,8 @@ namespace TillerApp
         public string Kind { get; init; }
         public long Cents { get; init; }
         public string Currency { get; init; }
+        /// <summary>Id of the folder this rate comes from (project without a rate of its own), else null.</summary>
+        public string From { get; init; }
         public bool IsCost => Kind == Money.Cost;
         public bool SameAs(RateInfo o) => o != null && o.Kind == Kind && o.Cents == Cents && o.Currency == Currency;
     }
@@ -95,6 +98,8 @@ namespace TillerApp
     public static class Money
     {
         public const string Income = "income", Cost = "cost";
+        /// <summary>On a project: no amount at all, even in a folder that has a rate.</summary>
+        public const string None = "none";
         public const string DefaultCurrency = "CHF";
         public static readonly string[] Currencies =
             { "CHF", "EUR", "USD", "GBP", "CAD", "AUD", "JPY", "SEK", "NOK", "DKK", "PLN", "CZK", "RUB" };
@@ -470,9 +475,12 @@ namespace TillerApp
             if (p == null || p.IsFolder) return;
             if (folderId != null && !IsFolder(folderId)) folderId = null;
             if (p.ParentId == folderId) return;
-            p.Position = NextPosition(folderId); // last of its new folder
-            p.ParentId = folderId;
-            p.Updated = Stamp();
+            FreezeAround(() => // its rate may change with its folder: past hours keep the old one
+            {
+                p.Position = NextPosition(folderId); // last of its new folder
+                p.ParentId = folderId;
+                p.Updated = Stamp();
+            });
             Commit();
         }
 
@@ -509,13 +517,30 @@ namespace TillerApp
         /// <summary>Deletes a project and its entries. Deleting a folder moves its projects back to the top level.</summary>
         public void DeleteProject(string id)
         {
-            int next = NextPosition(null);
-            foreach (var c in ChildrenOf(id)) { c.ParentId = null; c.Position = next++; c.Updated = Stamp(); }
-            foreach (var gone in Data.Projects.Where(x => x.Id == id)) Bury(gone);
-            foreach (var gone in Data.Entries.Where(x => x.ProjectId == id)) Bury(gone);
-            Data.Projects.RemoveAll(p => p.Id == id);
-            Data.Entries.RemoveAll(e => e.ProjectId == id);
-            if (Data.LastProjectId == id) Data.LastProjectId = null;
+            FreezeAround(() =>
+            {
+                int next = NextPosition(null);
+                var folder = Find(id);
+                bool rated = folder != null && folder.IsFolder && HasRate(folder);
+                foreach (var c in ChildrenOf(id))
+                {
+                    // a folder's projects that took its rate keep it, as their own
+                    if (rated && !HasRate(c) && c.RateKind != Money.None)
+                    {
+                        c.RateKind = folder.RateKind;
+                        c.Rate = folder.Rate;
+                        c.Currency = folder.Currency;
+                    }
+                    c.ParentId = null;
+                    c.Position = next++;
+                    c.Updated = Stamp();
+                }
+                foreach (var gone in Data.Projects.Where(x => x.Id == id)) Bury(gone);
+                foreach (var gone in Data.Entries.Where(x => x.ProjectId == id)) Bury(gone);
+                Data.Projects.RemoveAll(p => p.Id == id);
+                Data.Entries.RemoveAll(e => e.ProjectId == id);
+                if (Data.LastProjectId == id) Data.LastProjectId = null;
+            });
             Commit();
         }
 
@@ -632,22 +657,50 @@ namespace TillerApp
         }
 
         // ------------------------------------------------------------ hourly rates and amounts
-        // Same rules as the website (see the API's README, "Taux horaire"): an entry without its own copy
-        // follows its project's current rate; when that rate changes, the entries without a copy get the
-        // old one first, so the hours already tracked keep their value. A project without rate shows nothing.
+        // Same rules as the website (see the API's README, "Taux horaire"):
+        // - a folder may have a rate: its projects without a rate of their own take it;
+        // - a project's own rate wins; Money.None = no amount, even in a folder with a rate;
+        // - currency: the project's, else its folder's, else the account's;
+        // - an entry without its own copy follows its project's current rate; when that rate changes or goes
+        //   away (its own, its folder's, a move, the account currency), the entries without a copy get the old
+        //   one first, so the hours already tracked keep their value. A project without rate shows nothing.
 
         public bool ShowAmounts => !Data.Settings.HideAmounts;
 
-        /// <summary>Current rate of a project, or null (no rate, folder, unknown project).</summary>
+        static bool HasRate(Project p) => p != null && Money.IsKind(p.RateKind) && p.Rate != null;
+
+        /// <summary>Current rate of a project (its own, else its folder's) or of a folder; null = none.</summary>
         public RateInfo ProjectRate(Project p)
         {
-            if (p == null || p.IsFolder || !Money.IsKind(p.RateKind) || p.Rate == null) return null;
-            return new RateInfo
+            if (p == null) return null;
+            string Cur(string code, string fallback) => Money.IsCurrency(code) ? code : fallback;
+            if (p.IsFolder)
+                return HasRate(p) ? new RateInfo { Kind = p.RateKind, Cents = Money.Cents(p.Rate.Value), Currency = Cur(p.Currency, Data.Settings.Currency) } : null;
+            if (p.RateKind == Money.None) return null;
+            var folder = Find(p.ParentId);
+            if (folder != null && !folder.IsFolder) folder = null;
+            var folderCurrency = Cur(folder?.Currency, Data.Settings.Currency);
+            if (HasRate(p))
+                return new RateInfo { Kind = p.RateKind, Cents = Money.Cents(p.Rate.Value), Currency = Cur(p.Currency, folderCurrency) };
+            if (!HasRate(folder)) return null;
+            return new RateInfo { Kind = folder.RateKind, Cents = Money.Cents(folder.Rate.Value), Currency = folderCurrency, From = folder.Id };
+        }
+
+        /// <summary>Runs a change to projects or settings, then gives the entries of every project whose rate
+        /// changed or went away a copy of the old one (their past hours keep their value). Does not save.</summary>
+        void FreezeAround(Action change)
+        {
+            var before = Data.Projects.Where(p => !p.IsFolder)
+                .Select(p => (p.Id, Rate: ProjectRate(p))).Where(x => x.Rate != null).ToList();
+            change();
+            var stamp = Stamp();
+            foreach (var (id, rate) in before)
             {
-                Kind = p.RateKind,
-                Cents = Money.Cents(p.Rate.Value),
-                Currency = Money.IsCurrency(p.Currency) ? p.Currency : Data.Settings.Currency,
-            };
+                var p = Find(id);
+                if (p == null) continue; // deleted, with its entries
+                var after = ProjectRate(p);
+                if (after == null || !after.SameAs(rate)) Freeze(id, rate, stamp);
+            }
         }
 
         /// <summary>Rate an entry is valued at: its own copy, else its project's; null when the project has no rate.</summary>
@@ -715,25 +768,29 @@ namespace TillerApp
 
         /// <summary>Sets (kind = null: removes) a project's hourly rate. currency null = the account's.
         /// The hours already tracked keep the old rate.</summary>
+        /// <summary>Sets the hourly rate of a project or folder. kind: Money.Income / Money.Cost with a rate,
+        /// Money.None (projects: no amount, even in a folder with a rate), or null (none of its own: a project takes
+        /// its folder's). currency null = the folder's / account's. The hours already tracked keep their value,
+        /// also those of a folder's projects.</summary>
         public void SetProjectRate(string id, string kind, decimal? rate, string currency)
         {
             var p = Find(id);
-            if (p == null || p.IsFolder) return;
-            if (!Money.IsKind(kind) || rate == null || rate < 0 || rate > Money.RateMax) { kind = null; rate = null; currency = null; }
+            if (p == null) return;
+            if (kind == Money.None && !p.IsFolder) { rate = null; currency = null; }
+            else if (!Money.IsKind(kind) || rate == null || rate < 0 || rate > Money.RateMax) { kind = null; rate = null; currency = null; }
             else
             {
                 rate = Math.Round(rate.Value, 2, MidpointRounding.AwayFromZero);
                 if (!Money.IsCurrency(currency)) currency = null;
             }
             if (p.RateKind == kind && p.Rate == rate && p.Currency == currency) return;
-            var before = ProjectRate(p);
-            var stamp = Stamp();
-            p.RateKind = kind;
-            p.Rate = rate;
-            p.Currency = currency;
-            p.Updated = stamp;
-            var after = ProjectRate(p);
-            if (before != null && after != null && !before.SameAs(after)) Freeze(p.Id, before, stamp);
+            FreezeAround(() =>
+            {
+                p.RateKind = kind;
+                p.Rate = rate;
+                p.Currency = currency;
+                p.Updated = Stamp();
+            });
             Commit();
         }
 
@@ -742,14 +799,11 @@ namespace TillerApp
         public bool SetCurrency(string code)
         {
             if (!Money.IsCurrency(code) || code == Data.Settings.Currency) return false;
-            var stamp = Stamp();
-            foreach (var p in Data.Projects.Where(x => !Money.IsCurrency(x.Currency)))
+            FreezeAround(() =>
             {
-                var old = ProjectRate(p);
-                if (old != null) Freeze(p.Id, old, stamp);
-            }
-            Data.Settings.Currency = code;
-            Data.Settings.MinEntryUpdated = stamp;
+                Data.Settings.Currency = code;
+                Data.Settings.MinEntryUpdated = Stamp();
+            });
             Commit();
             return true;
         }

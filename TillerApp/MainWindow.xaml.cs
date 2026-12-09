@@ -104,6 +104,8 @@ namespace TillerApp
         string dialogParent;
         /// <summary>Hourly rate chosen in the project dialog: kind null = no rate; currency null = the account's.</summary>
         string dialogRateKind;
+        /// <summary>The rate in the dialog is a folder's (no "inherit", no "none" of its own).</summary>
+        bool dialogRateIsFolder;
         decimal? dialogRate;
         string dialogCurrency;
         /// <summary>Statistics grouped by folder instead of by project.</summary>
@@ -247,7 +249,9 @@ namespace TillerApp
             var value = amounts && entries.Count > 0 ? Money.Format(app.Store.ValueFor(p.Id), true) : "";
             if (value.Length > 0) ProjectTotal.Text += " · " + value;
             var rate = amounts ? app.Store.ProjectRate(p) : null;
-            ProjectRateText.Text = rate == null ? "" : Money.RateText(rate) + " · " + Loc.T(rate.IsCost ? "RateCost" : "RateIncome");
+            ProjectRateText.Text = rate == null ? "" : Money.RateText(rate) + " · " + Loc.T(rate.IsCost ? "RateCost" : "RateIncome")
+                + (rate.From != null ? " · " + Loc.F("RateInheritedFmt", app.Store.Find(rate.From)?.Name ?? "?")
+                   : p.IsFolder ? " · " + Loc.T("RateFolderShort") : "");
             ProjectRateText.Visibility = rate == null ? Visibility.Collapsed : Visibility.Visible;
             NoEntriesText.Text = Loc.T(folder ? "NoEntriesFolder" : "NoEntries");
             NoEntriesText.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -946,23 +950,40 @@ namespace TillerApp
         Task<string> AskAsync(string title, string message, string input, string primary,
                               bool danger = false, string color = null,
                               bool askParent = false, string parentId = null,
-                              bool askRate = false, Project rateOf = null)
+                              bool askRate = false, Project rateOf = null, bool rateForFolder = false)
         {
             // hourly rate (projects only)
             DialogRatePanel.Visibility = askRate ? Visibility.Visible : Visibility.Collapsed;
             DialogRateError.Visibility = Visibility.Collapsed;
             if (askRate)
             {
-                var kind = Money.IsKind(rateOf?.RateKind) && rateOf.Rate != null ? rateOf.RateKind : null;
+                // a project in a folder can take the folder's rate ("inherit"), have its own, or none at all
+                dialogRateIsFolder = rateForFolder;
+                var folder = rateForFolder ? null : app.Store.Find(parentId);
+                if (folder != null && !folder.IsFolder) folder = null;
+                string kind = Money.IsKind(rateOf?.RateKind) && rateOf.Rate != null ? rateOf.RateKind
+                    : rateOf?.RateKind == Money.None || folder == null ? Money.None
+                    : "inherit";
                 DialogRateKind.Items.Clear();
-                DialogRateKind.Items.Add(new ComboBoxItem { Content = Loc.T("RateNone"), Tag = null });
+                if (folder != null)
+                {
+                    var fr = app.Store.ProjectRate(folder);
+                    DialogRateKind.Items.Add(new ComboBoxItem
+                    {
+                        Content = Loc.T("RateInherit") + " (" + (fr == null ? Loc.T("RateNone").ToLower(Loc.Culture) : Money.RateText(fr)) + ")",
+                        Tag = "inherit",
+                    });
+                }
+                DialogRateKind.Items.Add(new ComboBoxItem { Content = Loc.T("RateNone"), Tag = Money.None });
                 DialogRateKind.Items.Add(new ComboBoxItem { Content = Loc.T("RateIncome"), Tag = Money.Income });
                 DialogRateKind.Items.Add(new ComboBoxItem { Content = Loc.T("RateCost"), Tag = Money.Cost });
                 DialogRateKind.SelectedItem = DialogRateKind.Items.Cast<ComboBoxItem>().First(i => (string)i.Tag == kind);
-                DialogRateBox.Text = kind == null ? "" : Money.RateInput(rateOf.Rate);
-                var own = kind == null ? null : rateOf.Currency;
+                DialogRateBox.Text = Money.IsKind(kind) ? Money.RateInput(rateOf.Rate) : "";
+                var own = Money.IsKind(kind) ? rateOf.Currency : null;
+                DialogRateHint.Text = Loc.T(rateForFolder ? "RateFolderHint" : "RateHint");
+                var defaultCurrency = Money.IsCurrency(folder?.Currency) ? folder.Currency : app.Store.Data.Settings.Currency;
                 DialogCurrency.Items.Clear();
-                DialogCurrency.Items.Add(new ComboBoxItem { Content = Loc.F("CurrencyDefaultFmt", app.Store.Data.Settings.Currency), Tag = null });
+                DialogCurrency.Items.Add(new ComboBoxItem { Content = Loc.F("CurrencyDefaultFmt", defaultCurrency), Tag = null });
                 foreach (var c in Money.Currencies.Contains(own) || own == null ? Money.Currencies : Money.Currencies.Append(own))
                     DialogCurrency.Items.Add(new ComboBoxItem { Content = c, Tag = c });
                 DialogCurrency.SelectedItem = DialogCurrency.Items.Cast<ComboBoxItem>().First(i => (string)i.Tag == own);
@@ -1055,9 +1076,9 @@ namespace TillerApp
 
         void UpdateRateFields()
         {
-            bool on = (DialogRateKind.SelectedItem as ComboBoxItem)?.Tag is string;
+            bool on = Money.IsKind((DialogRateKind.SelectedItem as ComboBoxItem)?.Tag as string);
             DialogRateFields.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-            DialogRateHint.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            DialogRateHint.Visibility = on || dialogRateIsFolder ? Visibility.Visible : Visibility.Collapsed;
             DialogRateError.Visibility = Visibility.Collapsed;
         }
 
@@ -1066,9 +1087,10 @@ namespace TillerApp
             if (DialogRatePanel.Visibility == Visibility.Visible)
             {
                 dialogRateKind = (DialogRateKind.SelectedItem as ComboBoxItem)?.Tag as string;
+                if (dialogRateKind == "inherit") dialogRateKind = null; // none of its own: the folder's
                 dialogRate = null;
                 dialogCurrency = null;
-                if (dialogRateKind != null)
+                if (Money.IsKind(dialogRateKind))
                 {
                     if (!Money.TryParseRate(DialogRateBox.Text, out var rate))
                     {
@@ -1132,7 +1154,7 @@ namespace TillerApp
                 color: Palette.Next(app.Store.Data.Projects), askParent: true, parentId: folderId, askRate: true);
             if (string.IsNullOrWhiteSpace(name)) return;
             var p = app.Store.AddProject(name.Trim(), dialogColor, false, dialogParent);
-            if (dialogRateKind != null) app.Store.SetProjectRate(p.Id, dialogRateKind, dialogRate, dialogCurrency);
+            app.Store.SetProjectRate(p.Id, dialogRateKind, dialogRate, dialogCurrency);
             app.Store.Data.LastProjectId = p.Id;
             pendingSelect = p.Id;
             ProjectsList.SelectedItem = null;
@@ -1142,9 +1164,10 @@ namespace TillerApp
         async void NewFolder_Click(object sender, RoutedEventArgs e)
         {
             var name = await AskAsync(Loc.T("NewFolder"), null, "", Loc.T("Create"),
-                color: Palette.Next(app.Store.Data.Projects));
+                color: Palette.Next(app.Store.Data.Projects), askRate: true, rateForFolder: true);
             if (string.IsNullOrWhiteSpace(name)) return;
             var f = app.Store.AddProject(name.Trim(), dialogColor, true);
+            app.Store.SetProjectRate(f.Id, dialogRateKind, dialogRate, dialogCurrency);
             pendingSelect = f.Id;
             ProjectsList.SelectedItem = null;
             app.RefreshAll();
@@ -1156,14 +1179,11 @@ namespace TillerApp
             if (p == null) return;
             var name = await AskAsync(Loc.T(p.IsFolder ? "EditFolder" : "EditProject"), null, p.Name, Loc.T("Save"),
                 color: p.Color ?? Palette.Colors[0], askParent: !p.IsFolder, parentId: p.ParentId,
-                askRate: !p.IsFolder, rateOf: p);
+                askRate: true, rateOf: p, rateForFolder: p.IsFolder);
             if (string.IsNullOrWhiteSpace(name)) return;
             app.Store.UpdateProject(p.Id, name.Trim(), dialogColor);
-            if (!p.IsFolder)
-            {
-                app.Store.MoveProject(p.Id, dialogParent);
-                app.Store.SetProjectRate(p.Id, dialogRateKind, dialogRate, dialogCurrency);
-            }
+            if (!p.IsFolder) app.Store.MoveProject(p.Id, dialogParent);
+            app.Store.SetProjectRate(p.Id, dialogRateKind, dialogRate, dialogCurrency);
             pendingSelect = p.Id;
             app.RefreshAll();
         }

@@ -237,9 +237,10 @@ namespace TillerApp
             IsFolder = p.IsFolder,
             ParentId = p.IsFolder ? null : p.ParentId,
             Position = p.Position,
-            RateKind = p.IsFolder || !Money.IsKind(p.RateKind) || p.Rate == null ? null : p.RateKind,
-            Rate = p.IsFolder || !Money.IsKind(p.RateKind) ? null : p.Rate,
-            Currency = p.IsFolder || !Money.IsKind(p.RateKind) ? null : p.Currency,
+            // folders too; Money.None (projects) = no amount even in a folder with a rate
+            RateKind = Money.IsKind(p.RateKind) && p.Rate != null ? p.RateKind : (!p.IsFolder && p.RateKind == Money.None ? Money.None : null),
+            Rate = Money.IsKind(p.RateKind) ? p.Rate : null,
+            Currency = Money.IsKind(p.RateKind) ? p.Currency : null,
             Created = p.Created.Year < 2000 ? null : SyncClient.ToWire(p.Created), // very old data may have none
             Updated = SyncClient.ToWire(p.Updated),
         };
@@ -338,8 +339,8 @@ namespace TillerApp
                 local.IsFolder = rp.IsFolder;
                 local.ParentId = rp.IsFolder ? null : rp.ParentId;
                 local.Position = rp.Position;
-                bool rated = !rp.IsFolder && Money.IsKind(rp.RateKind) && rp.Rate != null;
-                local.RateKind = rated ? rp.RateKind : null;
+                bool rated = Money.IsKind(rp.RateKind) && rp.Rate != null;
+                local.RateKind = rated ? rp.RateKind : (!rp.IsFolder && rp.RateKind == Money.None ? Money.None : null);
                 local.Rate = rated ? rp.Rate : null;
                 local.Currency = rated && Money.IsCurrency(rp.Currency) ? rp.Currency : null;
                 local.Created = SyncClient.FromWire(rp.Created)?.ToLocalTime() ?? local.Created;
