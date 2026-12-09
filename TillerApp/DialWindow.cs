@@ -47,7 +47,8 @@ namespace TillerApp
     /// <summary>Dial shown in the middle of the screen when the Tiller is turned.</summary>
     public class DialWindow : Window
     {
-        const double S = 380;          // window size
+        const double S = 380;          // drawing size: everything below is laid out on 380 x 380
+        const double Size = 530;       // size on screen: the drawing is scaled up to it
         const double DotRadius = 160;  // radius of the ring
 
         static readonly Brush Bg = new SolidColorBrush(Color.FromArgb(235, 28, 28, 34));
@@ -84,10 +85,10 @@ namespace TillerApp
             ShowInTaskbar = false;
             ShowActivated = false;
             ResizeMode = ResizeMode.NoResize;
-            Width = S;
-            Height = S;
+            Width = Size;
+            Height = Size;
 
-            canvas = new Canvas { Width = S, Height = S };
+            canvas = new Canvas { Width = S, Height = S, LayoutTransform = new ScaleTransform(Size / S, Size / S) };
             slice.RenderTransform = sliceRotate;
             Content = canvas;
 
@@ -103,8 +104,8 @@ namespace TillerApp
 
         void ShowFor(double seconds)
         {
-            Left = (SystemParameters.PrimaryScreenWidth - S) / 2;
-            Top = (SystemParameters.PrimaryScreenHeight - S) / 2;
+            Left = (SystemParameters.PrimaryScreenWidth - Size) / 2;
+            Top = (SystemParameters.PrimaryScreenHeight - Size) / 2;
             if (!IsVisible) Show();
             hideTimer.Stop();
             hideTimer.Interval = TimeSpan.FromSeconds(seconds);
