@@ -332,6 +332,16 @@ namespace TillerApp
         /// <summary>Projects a timer can run on (everything but folders), in display order.</summary>
         public List<Project> Trackable => Ordered().Where(p => !p.IsFolder).ToList();
 
+        /// <summary>Project the Start button starts: the last one used (or selected), else the first one.</summary>
+        public Project NextProject
+        {
+            get
+            {
+                var last = Find(Data.LastProjectId);
+                return last != null && !last.IsFolder ? last : Trackable.FirstOrDefault();
+            }
+        }
+
         /// <summary>"Folder › Project" for projects in a folder, else the name.</summary>
         public string FullName(Project p)
         {

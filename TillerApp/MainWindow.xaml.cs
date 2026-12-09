@@ -296,7 +296,15 @@ namespace TillerApp
             {
                 TimerClock.Text = "00:00:00";
                 TimerClock.Opacity = 0.35;
-                TimerText.Text = Loc.T("NoTimer");
+                // say which project Start will start, with its colour
+                var next = app.Store.NextProject;
+                if (next == null) TimerText.Text = Loc.T("NoTimer");
+                else
+                {
+                    TimerText.Inlines.Clear();
+                    TimerText.Inlines.Add(new Run("● ") { Foreground = Ui.BrushOf(next.Color) });
+                    TimerText.Inlines.Add(new Run(app.Store.FullName(next)));
+                }
                 StartStopButton.Content = Loc.T("Start");
                 StartStopButton.Appearance = UiControls.ControlAppearance.Primary;
                 StartStopButton.Icon = new UiControls.SymbolIcon { Symbol = UiControls.SymbolRegular.Play24 };
@@ -853,8 +861,7 @@ namespace TillerApp
                 app.StopTimer();
                 return;
             }
-            var last = app.Store.Find(app.Store.Data.LastProjectId);
-            var id = last != null && !last.IsFolder ? last.Id : app.Store.Trackable.FirstOrDefault()?.Id;
+            var id = app.Store.NextProject?.Id;
             if (id == null)
             {
                 await AskAsync(Loc.T("NoSelectionTitle"), Loc.T("NoProjects"), null, Loc.T("OK"));
