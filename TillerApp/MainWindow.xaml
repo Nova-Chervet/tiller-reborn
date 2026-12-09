@@ -317,7 +317,8 @@
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="160"/>
                                                         <ColumnDefinition Width="*"/>
-                                                        <ColumnDefinition Width="Auto"/>
+                                                        <!-- fixed width: the time ranges line up whatever the duration and amount -->
+                                                        <ColumnDefinition Width="120"/>
                                                         <ColumnDefinition Width="Auto"/>
                                                     </Grid.ColumnDefinitions>
                                                     <TextBlock Grid.Column="0" Text="{Binding Date}" VerticalAlignment="Center"/>
@@ -333,7 +334,7 @@
                                                         <TextBlock Text="{Binding Note}" Opacity="0.75" FontSize="13"
                                                                    TextTrimming="CharacterEllipsis" MaxWidth="340" HorizontalAlignment="Left" VerticalAlignment="Center"/>
                                                     </DockPanel>
-                                                    <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="12,0">
+                                                    <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="12,0">
                                                         <TextBlock Text="{Binding DurationText}" FontWeight="SemiBold" HorizontalAlignment="Right"/>
                                                         <TextBlock Text="{Binding AmountText}" Style="{StaticResource Amount}"/>
                                                     </StackPanel>
