@@ -162,8 +162,10 @@ namespace TillerApp
             page = (string)item.Tag;
             HomePage.Visibility = page == "home" ? Visibility.Visible : Visibility.Collapsed;
             ProjectsPage.Visibility = page == "projects" ? Visibility.Visible : Visibility.Collapsed;
+            CalendarPage.Visibility = page == "calendar" ? Visibility.Visible : Visibility.Collapsed;
             StatsPage.Visibility = page == "stats" ? Visibility.Visible : Visibility.Collapsed;
             SettingsPage.Visibility = page == "settings" ? Visibility.Visible : Visibility.Collapsed;
+            if (page == "calendar") RefreshCalendar();
             if (page == "stats") RefreshStats();
             if (page == "settings") { RefreshSettings(); app.RefreshAccount(); }
         }
@@ -183,6 +185,7 @@ namespace TillerApp
             var v = typeof(App).Assembly.GetName().Version;
             VersionText.Text = Loc.F("VersionFmt", v == null ? "?" : v.ToString(3));
             RefreshSettings();
+            if (page == "calendar") RefreshCalendar(); // day and month names
         }
 
         /// <summary>Called by the app after any data change.</summary>
@@ -191,6 +194,7 @@ namespace TillerApp
             RefreshProjects();
             RefreshHome();
             RefreshSettings();
+            if (page == "calendar") RefreshCalendar();
             if (page == "stats") RefreshStats();
         }
 
@@ -366,6 +370,9 @@ namespace TillerApp
                 Hero.Background = new LinearGradientBrush(c, Ui.Darken(c, 0.55), new Point(0, 0), new Point(1, 1));
                 TextElement.SetForeground(HeroText, Brushes.White);
             }
+
+            // the calendar draws a running entry up to now: redraw it every minute
+            if (page == "calendar" && r != null && now.Second == 0) RefreshCalendar();
         }
 
         // ============================================================ statistics
@@ -1260,9 +1267,12 @@ namespace TillerApp
 
         string editEntryId;
 
-        void EditEntry_Click(object sender, RoutedEventArgs e)
+        void EditEntry_Click(object sender, RoutedEventArgs e) => OpenEntryDialog((sender as FrameworkElement)?.Tag as string);
+
+        /// <summary>Entry dialog (start, end, comment) of an entry: pencil in the lists, click in the calendar.</summary>
+        void OpenEntryDialog(string id)
         {
-            var entry = app.Store.Data.Entries.FirstOrDefault(x => x.Id == (sender as FrameworkElement)?.Tag as string);
+            var entry = app.Store.Data.Entries.FirstOrDefault(x => x.Id == id);
             if (entry == null) return;
             editEntryId = entry.Id;
             EntryProjectText.Text = app.Store.FullName(app.Store.Find(entry.ProjectId)) ?? "?";
