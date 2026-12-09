@@ -61,6 +61,8 @@ jobs:
           $tag = "${{ github.ref_name }}"
           git fetch --force origin "refs/tags/${tag}:refs/tags/${tag}"
           $notes = (git tag -l --format='%(contents)' $tag) -join "`n"
+          # a signed tag (git config tag.gpgSign) ends with its signature: not part of the notes
+          $notes = $notes -replace '(?s)-----BEGIN (PGP|SSH) SIGNATURE-----.*$', ''
           if ($notes.Trim() -eq "Tiller Reborn $tag") { $notes = '' }   # placeholder message: no notes
           Set-Content -Path release-notes.md -Value $notes.Trim() -Encoding utf8
 
