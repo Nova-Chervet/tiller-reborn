@@ -46,6 +46,8 @@ namespace TillerApp
 
         /// <summary>Path of the running exe (Environment.ProcessPath does not follow a rename, see EnsureStableName).</summary>
         public static string ExePath { get; private set; } = Environment.ProcessPath;
+        /// <summary>Path the exe was started from: the leftovers of an update (.old) are named after it.</summary>
+        static readonly string StartPath = Environment.ProcessPath;
 
         /// <summary>
         /// A downloaded exe is named Tiller-x.y.z-win-x64.exe, and updates used to keep that name. Renames the running
@@ -196,9 +198,13 @@ namespace TillerApp
         /// <summary>Removes the leftovers of a previous update.</summary>
         public static void CleanUp()
         {
-            if (ExePath == null) return;
-            TryDelete(ExePath + ".old");
-            TryDelete(ExePath + ".new");
+            // after a rename (EnsureStableName), the previous version is still named after the old file
+            foreach (var path in new[] { ExePath, StartPath })
+            {
+                if (path == null) continue;
+                TryDelete(path + ".old");
+                TryDelete(path + ".new");
+            }
         }
 
         static void TryDelete(string path)

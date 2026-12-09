@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -78,9 +79,46 @@ namespace TillerApp
         const string CloseId = "__close__";
         const string BackId = "__back__";
 
+        /// <summary>Unexpected errors: written to %APPDATA%\TillerNova\crash.log (with the version), and said, instead
+        /// of the app vanishing without a trace.</summary>
+        void LogCrashes()
+        {
+            DispatcherUnhandledException += (s, a) =>
+            {
+                WriteCrash(a.Exception);
+                // once started, keep running: one failed action is not worth losing the app. During the start,
+                // let it end (half started, it would stay in memory with no window and no tray icon).
+                a.Handled = started;
+                try
+                {
+                    MessageBox.Show("Tiller Reborn: " + a.Exception.Message + "\n\n" + Path.Combine(Store.Dir, "crash.log"),
+                        "Tiller Reborn", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+                catch { }
+            };
+            AppDomain.CurrentDomain.UnhandledException += (s, a) => WriteCrash(a.ExceptionObject as Exception);
+            TaskScheduler.UnobservedTaskException += (s, a) => { WriteCrash(a.Exception); a.SetObserved(); };
+        }
+
+        /// <summary>Set at the end of OnStartup.</summary>
+        bool started;
+
+        static void WriteCrash(Exception ex)
+        {
+            try
+            {
+                Directory.CreateDirectory(Store.Dir);
+                var file = Path.Combine(Store.Dir, "crash.log");
+                if (File.Exists(file) && new FileInfo(file).Length > 1_000_000) File.Delete(file); // never grows forever
+                File.AppendAllText(file, $"==== {DateTime.Now:yyyy-MM-dd HH:mm:ss} · version {Updater.Current} · {Environment.ProcessPath}\n{ex}\n\n");
+            }
+            catch { }
+        }
+
         protected override void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
+            LogCrashes();
 
             Store = Store.Load();
             Loc.SetLanguage(Store.Data.Language);
@@ -171,6 +209,7 @@ namespace TillerApp
             RefreshAll();
             // started from "Start with Windows": stay in the notification area
             if (!e.Args.Contains("--minimized")) main.Show();
+            started = true;
         }
 
         protected override void OnExit(ExitEventArgs e)
