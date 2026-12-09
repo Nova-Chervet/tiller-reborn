@@ -47,13 +47,12 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           # TillerReborn.exe: the name to download and keep (GitHub would turn a space into a dot).
-          # Tiller-x.y.z-win-x64.exe: still published for versions up to 1.5.0, whose updater looks for it.
+          # Tiller-x.y.z-win-x64.exe is no longer published: versions up to 1.5.0 must be updated by hand once.
           Copy-Item out/Tiller.exe "dist/TillerReborn.exe"
-          Copy-Item out/Tiller.exe "dist/Tiller-${{ steps.ver.outputs.version }}-win-x64.exe"
 
       - uses: actions/upload-artifact@v6
         with:
-          name: Tiller-${{ steps.ver.outputs.version }}-win-x64
+          name: TillerReborn-${{ steps.ver.outputs.version }}
           path: dist/*
 
       # The release notes are the tag's message (written in release.ps1).
