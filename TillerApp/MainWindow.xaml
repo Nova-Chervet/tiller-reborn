@@ -471,7 +471,22 @@
 
                                 <!-- signed out: sign-in form -->
                                 <StackPanel x:Name="SignedOutPanel">
-                                    <!-- fields in a fixed-width column -->
+                                    <!-- main way: sign in on the website, in the browser (no password in the app) -->
+                                    <StackPanel Orientation="Horizontal">
+                                        <ui:Button x:Name="BrowserSignInButton" MinWidth="200" Appearance="Primary"
+                                                   Icon="{ui:SymbolIcon Globe24}" Click="BrowserSignIn_Click"/>
+                                        <ui:Button x:Name="BrowserSignInCancel" Margin="8,0,0,0" Visibility="Collapsed"
+                                                   Content="{Binding [Cancel], Source={x:Static local:Loc.Instance}}" Click="BrowserSignInCancel_Click"/>
+                                        <ui:Button Margin="8,0,0,0" Icon="{ui:SymbolIcon Open24}"
+                                                   Content="{Binding [CreateAccount], Source={x:Static local:Loc.Instance}}"
+                                                   Click="CreateAccount_Click"/>
+                                    </StackPanel>
+                                    <TextBlock x:Name="BrowserSignInHint" Style="{StaticResource Caption}" Margin="0,8,0,0"
+                                               Text="{Binding [BrowserSignInHint], Source={x:Static local:Loc.Instance}}"/>
+                                    <!-- fallback: email and password, folded -->
+                                    <Expander x:Name="PasswordSignInExpander" Margin="0,16,0,0"
+                                              Header="{Binding [PasswordSignIn], Source={x:Static local:Loc.Instance}}">
+                                    <StackPanel Margin="0,8,0,0">
                                     <Grid HorizontalAlignment="Left">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="360"/>
@@ -488,13 +503,12 @@
                                         </StackPanel>
                                     </Grid>
                                     <StackPanel Orientation="Horizontal">
-                                        <ui:Button x:Name="SignInButton" MinWidth="130" Appearance="Primary"
+                                        <ui:Button x:Name="SignInButton" MinWidth="130"
                                                    Content="{Binding [SignIn], Source={x:Static local:Loc.Instance}}"
                                                    Click="SignIn_Click"/>
-                                        <ui:Button Margin="8,0,0,0" Icon="{ui:SymbolIcon Open24}"
-                                                   Content="{Binding [CreateAccount], Source={x:Static local:Loc.Instance}}"
-                                                   Click="CreateAccount_Click"/>
                                     </StackPanel>
+                                    </StackPanel>
+                                    </Expander>
                                     <TextBlock x:Name="SignInErrorText" Foreground="#E57373" TextWrapping="Wrap"
                                                Margin="0,10,0,0" Visibility="Collapsed"/>
                                     <Expander Margin="0,16,0,0"

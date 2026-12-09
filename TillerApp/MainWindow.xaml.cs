@@ -755,8 +755,11 @@ namespace TillerApp
 
             if (!st.SignedIn)
             {
-                SignInButton.IsEnabled = !signingIn;
+                SignInButton.IsEnabled = !signingIn && browserSignIn == null;
                 SignInButton.Content = Loc.T(signingIn ? "SigningIn" : "SignIn");
+                BrowserSignInButton.IsEnabled = !signingIn && browserSignIn == null;
+                BrowserSignInButton.Content = Loc.T(browserSignIn != null ? "BrowserSignInWaiting" : "BrowserSignIn");
+                BrowserSignInCancel.Visibility = browserSignIn != null ? Visibility.Visible : Visibility.Collapsed;
                 // a sync that ended with "signed out" explains why
                 var error = signInError ?? app.SyncError;
                 SignInErrorText.Text = error ?? "";
@@ -821,6 +824,42 @@ namespace TillerApp
             signingIn = false;
             RefreshSync();
         }
+
+        /// <summary>Set while waiting for the browser (cancel = stop waiting).</summary>
+        System.Threading.CancellationTokenSource browserSignIn;
+
+        async void BrowserSignIn_Click(object sender, RoutedEventArgs e)
+        {
+            if (signingIn || browserSignIn != null) return;
+            browserSignIn = new System.Threading.CancellationTokenSource();
+            signInError = null;
+            RefreshSync();
+            try
+            {
+                await app.SignInWithBrowserAsync(SyncServerBox.Text, browserSignIn.Token);
+            }
+            catch (ApiException ex)
+            {
+                signInError = ex.Code switch
+                {
+                    "denied" => Loc.T("BrowserSignInDenied"),
+                    "timeout" => browserSignIn.IsCancellationRequested ? null : Loc.T("BrowserSignInTimeout"),
+                    "insecure_server" => Loc.T("SignInInsecureServer"),
+                    "bad_code" => Loc.T("BrowserSignInFailed"),
+                    _ when ex.Status == 429 => Loc.T("SyncThrottled"),
+                    _ => Loc.F("SyncFailedFmt", ex.Code),
+                };
+            }
+            catch (Exception)
+            {
+                signInError = Loc.T("SignInOffline");
+            }
+            browserSignIn.Dispose();
+            browserSignIn = null;
+            RefreshSync();
+        }
+
+        void BrowserSignInCancel_Click(object sender, RoutedEventArgs e) => browserSignIn?.Cancel();
 
         void SyncPassword_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
         {

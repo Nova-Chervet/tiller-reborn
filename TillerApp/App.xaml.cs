@@ -880,6 +880,19 @@ namespace TillerApp
             SyncNow();
         }
 
+        /// <summary>Sign-in through the browser (BrowserSignIn): same result as SignInAsync.</summary>
+        public async Task SignInWithBrowserAsync(string serverUrl, System.Threading.CancellationToken cancel)
+        {
+            var server = SyncClient.Normalize(serverUrl);
+            var (token, user) = await BrowserSignIn.RunAsync(server, cancel);
+            Store.SignIn(server, user?.Email ?? "", token);
+            Account = user;
+            SyncError = null;
+            main.RefreshSync();
+            ShowMain(); // the browser had the focus: back to the app
+            SyncNow();
+        }
+
         public async void SignOut()
         {
             var st = Store.Data.Sync;

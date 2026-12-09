@@ -187,6 +187,14 @@ namespace TillerApp
             return (r.Token, r.User);
         }
 
+        /// <summary>Browser sign-in: exchanges the one-time code for an app session (see BrowserSignIn).</summary>
+        public static async Task<(string Token, AccountInfo User)> AppTokenAsync(string server, string code, string verifier)
+        {
+            var r = await SendAsync<LoginResponse>(HttpMethod.Post, server, "/auth/app-token", null,
+                new Dictionary<string, string> { ["code"] = code, ["verifier"] = verifier });
+            return (r.Token, r.User);
+        }
+
         public static Task LogoutAsync(string server, string token) =>
             SendAsync<object>(HttpMethod.Post, server, "/auth/logout", token, new Dictionary<string, string>());
 
