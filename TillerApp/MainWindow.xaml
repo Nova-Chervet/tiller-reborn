@@ -167,6 +167,46 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
 
+                        <!-- team projects: one group per team, same single timer -->
+                        <ItemsControl x:Name="TeamQuickStartList">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Margin="0,12,0,0">
+                                        <DockPanel Margin="2,0,0,8">
+                                            <ui:Button DockPanel.Dock="Right" Appearance="Transparent" Padding="8,4"
+                                                       Icon="{ui:SymbolIcon Open20}" Click="ManageTeam_Click"
+                                                       Content="{Binding [TeamManage], Source={x:Static local:Loc.Instance}}"/>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <ui:SymbolIcon Symbol="People20" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                                <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </DockPanel>
+                                        <TextBlock Text="{Binding Subtitle}" Visibility="{Binding SubtitleVisibility}"
+                                                   Style="{StaticResource Caption}" Margin="2,0,0,8"/>
+                                        <ItemsControl ItemsSource="{Binding Chips}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <WrapPanel/>
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <ui:Button Margin="0,0,8,8" Padding="16,9" Tag="{Binding}" IsEnabled="{Binding Enabled}"
+                                                               Appearance="{Binding Appearance}" Click="TeamQuickStart_Click">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <Ellipse Width="10" Height="10" Fill="{Binding Brush}"
+                                                                     Margin="0,0,9,0" VerticalAlignment="Center"/>
+                                                            <TextBlock Text="{Binding Name}" FontSize="14"/>
+                                                        </StackPanel>
+                                                    </ui:Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
                         <TextBlock Text="{Binding [Today], Source={x:Static local:Loc.Instance}}"
                                    Style="{StaticResource SectionTitle}" Margin="2,20,0,12"/>
                         <Border Style="{StaticResource Card}" Padding="10">

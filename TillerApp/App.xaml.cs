@@ -59,6 +59,10 @@ namespace TillerApp
         int selIndex;
         /// <summary>Folder whose projects are shown on the ring (null = top level).</summary>
         string dialFolderId;
+        /// <summary>Team whose folders and projects are shown on the ring (null = personal).</summary>
+        int? dialTeamId;
+        /// <summary>The ring shows the list of teams (more than one team).</summary>
+        bool dialTeamList;
         string editKey;
         int editValue;
 
@@ -69,6 +73,7 @@ namespace TillerApp
         bool tapPending;
         DialMode tapMode;
         string insightsId;
+        int? insightsTeamId;
         /// <summary>Where the insights were opened from (Projects or Closed).</summary>
         DialMode insightsFrom;
 
@@ -78,6 +83,9 @@ namespace TillerApp
         const string OpenAppId = "__open_app__";
         const string CloseId = "__close__";
         const string BackId = "__back__";
+        /// <summary>"Team" entry of the top level; with several teams, one "__team:&lt;id&gt;" per team in the team list.</summary>
+        const string TeamItemId = "__team__";
+        const string TeamPrefix = "__team:";
 
         /// <summary>Unexpected errors: written to %APPDATA%\TillerNova\crash.log (with the version), and said, instead
         /// of the app vanishing without a trace.</summary>
@@ -254,12 +262,19 @@ namespace TillerApp
             dial.ShowMessage(title, subtitle);
         }
 
-        public void StartTimer(string projectId)
+        /// <summary>Starts a timer on a project (teamId: a team project), stopping the running one.</summary>
+        public void StartTimer(string projectId, int? teamId = null)
         {
-            var p = Store.Find(projectId);
+            var p = Store.FindIn(teamId, projectId);
             if (p == null || p.IsFolder) return;
+            if (!Store.CanTrackIn(teamId))
+            {
+                DialMessage(Store.Team(teamId)?.Name ?? Loc.T("Team"), Loc.T("TeamReadOnly"));
+                return;
+            }
             if (Store.Running != null) Store.Stop();
-            Store.Start(p.Id);
+            if (teamId == null) Store.Start(p.Id);
+            else Store.StartTeam(teamId.Value, p.Id);
             device.SetLed(true);
             DialMessage("▶ " + p.Name, Loc.T("TimerStarted"));
             RefreshAll();
@@ -271,7 +286,7 @@ namespace TillerApp
             device.SetLed(false);
             if (e != null)
             {
-                var p = Store.Find(e.ProjectId);
+                var p = Store.ProjectOf(e);
                 DialMessage(p?.Name ?? Loc.T("Timer"), discarded
                     ? Loc.F("DiscardedFmt", Store.Data.Settings.MinEntrySeconds)
                     : Loc.F("StoppedFmt", Fmt.Long(e.End.Value - e.Start)));
@@ -396,6 +411,14 @@ namespace TillerApp
                         Hint = Loc.F("FolderHintFmt", Store.ChildrenOf(p.Id).Count)
                     }
                     : new DialItem { Id = p.Id, Name = p.Name, Brush = Ui.BrushOf(p.Color) });
+            // teams: one entry, so that team and personal projects never mix
+            if (Store.Teams.Count > 0)
+                items.Add(new DialItem
+                {
+                    Id = TeamItemId, Name = Store.Teams.Count == 1 ? Store.Teams[0].Name : Loc.T("Team"), Folder = true,
+                    Brush = Ui.BrushOf(Palette.Colors[1]),
+                    Hint = Store.Teams.Count == 1 ? TeamHint(Store.Teams[0]) : Loc.F("TeamsHintFmt", Store.Teams.Count),
+                });
             items.Add(new DialItem
             {
                 Id = SettingsId, Name = "⚙  " + Loc.T("Settings"),
@@ -404,11 +427,49 @@ namespace TillerApp
             return items;
         }
 
+        string TeamHint(TeamSpace t) =>
+            t.ReadOnly ? Loc.T("TeamReadOnlyShort") : Loc.F("TeamHintFmt", Store.TeamTrackable(t).Count());
+
+        /// <summary>Several teams: one entry per team, then Back.</summary>
+        List<DialItem> TeamListItems()
+        {
+            var items = Store.Teams.Select(t => new DialItem
+            {
+                Id = TeamPrefix + t.Id, Name = t.Name, Folder = true, Brush = Ui.BrushOf(Palette.Colors[1]), Hint = TeamHint(t),
+            }).ToList();
+            items.Add(new DialItem
+            {
+                Id = BackId, Name = "↩  " + Loc.T("Back"),
+                Hint = Loc.T("TapToGoBack"), Hollow = true, Counted = false
+            });
+            return items;
+        }
+
+        /// <summary>Top level of a team: its folders and projects, then Back.</summary>
+        List<DialItem> TeamRootItems(TeamSpace t)
+        {
+            var items = new List<DialItem>();
+            foreach (var p in t == null ? new List<Project>() : Store.TeamTopLevel(t))
+                items.Add(p.IsFolder
+                    ? new DialItem
+                    {
+                        Id = p.Id, Name = p.Name, Brush = Ui.BrushOf(p.Color), Folder = true,
+                        Hint = Loc.F("FolderHintFmt", Store.ChildrenIn(t.Id, p.Id).Count)
+                    }
+                    : new DialItem { Id = p.Id, Name = p.Name, Brush = Ui.BrushOf(p.Color) });
+            items.Add(new DialItem
+            {
+                Id = BackId, Name = "↩  " + Loc.T("Back"),
+                Hint = Loc.T("TapToGoBack"), Hollow = true, Counted = false
+            });
+            return items;
+        }
+
         /// <summary>Inside a folder: its projects, then Back.</summary>
         List<DialItem> FolderItems(string folderId)
         {
             var items = new List<DialItem>();
-            foreach (var p in Store.ChildrenOf(folderId))
+            foreach (var p in Store.ChildrenIn(dialTeamId, folderId))
                 items.Add(new DialItem { Id = p.Id, Name = p.Name, Brush = Ui.BrushOf(p.Color) });
             items.Add(new DialItem
             {
@@ -418,23 +479,60 @@ namespace TillerApp
             return items;
         }
 
-        /// <summary>Shows the project ring of a folder (null = top level), on the item selectId if present.</summary>
-        void OpenRing(string folderId, string selectId)
+        /// <summary>Shows the project ring of a folder (null = top level) of a space (teamId null = personal),
+        /// or the list of teams, on the item selectId if present.</summary>
+        void OpenRing(string folderId, string selectId, int? teamId = null, bool teamList = false)
         {
-            dialFolderId = folderId;
-            dialItems = folderId == null ? RootItems() : FolderItems(folderId);
+            if (teamId != null && Store.Team(teamId) == null) { teamId = null; folderId = null; } // team gone (sync)
+            dialTeamId = teamList ? null : teamId;
+            dialTeamList = teamList && Store.Teams.Count > 1;
+            dialFolderId = dialTeamList ? null : folderId;
+            dialItems = dialTeamList ? TeamListItems()
+                : dialFolderId != null ? FolderItems(dialFolderId)
+                : dialTeamId != null ? TeamRootItems(Store.Team(dialTeamId))
+                : RootItems();
             selIndex = Math.Max(0, dialItems.FindIndex(i => i.Id == selectId));
             mode = DialMode.Projects;
             ShowRing();
         }
 
-        /// <summary>Item to mark as running on the ring: at the top level, the folder of the running project.</summary>
+        /// <summary>Opens a team: its top level, or the list of teams when there are several.</summary>
+        void OpenTeam(string selectId = null)
+        {
+            if (Store.Teams.Count > 1) OpenRing(null, selectId, null, true);
+            else if (Store.Teams.Count == 1) OpenTeamRoot(Store.Teams[0], selectId);
+        }
+
+        void OpenTeamRoot(TeamSpace t, string selectId = null)
+        {
+            if (!Store.TeamTopLevel(t).Any())
+            {
+                DialMessage(t.Name, Loc.T("NoTeamProjects"));
+                return;
+            }
+            var current = Store.ProjectOf(Store.Running);
+            if (selectId == null && current?.TeamId == t.Id) selectId = current.ParentId ?? current.Id;
+            OpenRing(null, selectId, t.Id);
+        }
+
+        /// <summary>Item to mark as running on the ring: at a top level, the folder (or team) of the running project.</summary>
         string DialRunningId()
         {
             var r = Store.Running;
             if (r == null) return null;
+            if (dialTeamList) return r.TeamId == null ? null : TeamPrefix + r.TeamId;
+            if (dialTeamId != r.TeamId) return dialTeamId == null && dialFolderId == null ? TeamItemId : null;
             if (dialFolderId != null) return r.ProjectId;
-            return Store.Find(r.ProjectId)?.ParentId ?? r.ProjectId;
+            return Store.ProjectOf(r)?.ParentId ?? r.ProjectId;
+        }
+
+        /// <summary>Title in the middle of the ring: the folder, the team, or nothing at the personal top level.</summary>
+        string RingTitle()
+        {
+            if (mode != DialMode.Projects) return null;
+            if (dialTeamList) return Loc.T("Team");
+            if (dialFolderId != null) return Store.FindIn(dialTeamId, dialFolderId)?.Name;
+            return Store.Team(dialTeamId)?.Name;
         }
 
         List<DialItem> SettingsItems() => new List<DialItem>
@@ -463,7 +561,7 @@ namespace TillerApp
         void ShowRing(double seconds = 3)
         {
             var r = Store.Running;
-            string title = mode == DialMode.Projects ? Store.Find(dialFolderId)?.Name : null;
+            string title = RingTitle();
             dial.ShowSelection(dialItems, selIndex, DialRunningId(),
                 r != null ? DateTime.Now - r.Start : (TimeSpan?)null, seconds, title);
         }
@@ -524,13 +622,15 @@ namespace TillerApp
             if (mode == DialMode.Projects)
             {
                 var item = dialItems[Math.Clamp(selIndex, 0, dialItems.Count - 1)];
-                return item.Id == SettingsId || item.Id == BackId ? null : item.Id;
+                insightsTeamId = dialTeamId;
+                return item.Id == SettingsId || item.Id == BackId || item.Id == TeamItemId || item.Id.StartsWith(TeamPrefix)
+                    ? null : item.Id;
             }
             if (mode == DialMode.Closed)
             {
-                // same project as a single tap: the running one, else the last one
-                var p = Store.Find(Store.Running?.ProjectId ?? Store.Data.LastProjectId);
-                if (p == null || p.IsFolder) p = Store.Trackable.FirstOrDefault();
+                // same project as a single tap: the running one, else the next one
+                var p = Store.ProjectOf(Store.Running) ?? Store.NextProject;
+                insightsTeamId = p?.TeamId;
                 return p?.Id;
             }
             return null;
@@ -539,10 +639,13 @@ namespace TillerApp
         /// <summary>Today and this week for a project (or a folder and its projects), on the dial.</summary>
         void ShowInsights(string id, DialMode from)
         {
-            var p = Store.Find(id);
+            var team = insightsTeamId;
+            var p = Store.FindIn(team, id);
             if (p == null) return;
             var ids = new HashSet<string> { p.Id };
-            if (p.IsFolder) foreach (var c in Store.ChildrenOf(p.Id)) ids.Add(c.Id);
+            if (p.IsFolder) foreach (var c in Store.ChildrenIn(team, p.Id)) ids.Add(c.Id);
+            bool Of(TimeEntry e) => e.TeamId == team && ids.Contains(e.ProjectId);
+            var all = Store.AllMine.ToList(); // "all" = all my time, personal and team
 
             var now = DateTime.Now;
             var weekStart = Stats.StartOfWeek(now);
@@ -553,29 +656,33 @@ namespace TillerApp
                 Day = now.Date,
                 TodayIndex = Stats.WeekdayIndex(now),
             };
-            foreach (var c in Stats.Split(Store.Data.Entries, weekStart, weekStart.AddDays(7), now))
+            foreach (var c in Stats.Split(all, weekStart, weekStart.AddDays(7), now))
             {
                 int k = (c.Day - weekStart).Days;
                 if (k < 0 || k > 6) continue;
                 d.DayAll[k] += c.Seconds;
-                if (ids.Contains(c.ProjectId)) d.DayMine[k] += c.Seconds;
+            }
+            foreach (var c in Stats.Split(all.Where(Of), weekStart, weekStart.AddDays(7), now))
+            {
+                int k = (c.Day - weekStart).Days;
+                if (k >= 0 && k <= 6) d.DayMine[k] += c.Seconds;
             }
             d.TodayAll = d.DayAll[d.TodayIndex];
             d.TodayMine = d.DayMine[d.TodayIndex];
             d.WeekAll = d.DayAll.Sum();
             d.WeekMine = d.DayMine.Sum();
-            foreach (var e in Store.Data.Entries)
+            foreach (var e in all)
             {
                 var start = e.Start > d.Day ? e.Start : d.Day;
                 var end = e.End ?? now;
                 if (end > d.Day.AddDays(1)) end = d.Day.AddDays(1);
-                if (end > start) d.Segments.Add((start, end, ids.Contains(e.ProjectId)));
+                if (end > start) d.Segments.Add((start, end, Of(e)));
             }
             if (Store.ShowAmounts)
             {
                 string Value(DateTime a, DateTime b)
                 {
-                    var text = Money.Format(Store.ValueIn(a, b, now, e => ids.Contains(e.ProjectId)), true);
+                    var text = Money.Format(Store.ValueIn(a, b, now, Of, all), true);
                     return text.Length == 0 ? null : text;
                 }
                 d.WeekMoney = Value(weekStart, weekStart.AddDays(7));
@@ -616,9 +723,9 @@ namespace TillerApp
                 {
                     case DialMode.Closed:
                     {
-                        // the first step opens the ring on the current project, inside its folder if it has one
-                        var current = Store.Find(running?.ProjectId ?? Store.Data.LastProjectId);
-                        OpenRing(current?.ParentId, current?.Id);
+                        // the first step opens the ring on the current project, inside its folder (and team) if it has one
+                        var current = Store.ProjectOf(running) ?? Store.FindIn(Store.Data.LastTeamId, Store.Data.LastProjectId);
+                        OpenRing(current?.ParentId, current?.Id, current?.TeamId);
                         break;
                     }
                     case DialMode.Projects:
@@ -643,6 +750,8 @@ namespace TillerApp
                     if (item.Id == SettingsId)
                     {
                         dialFolderId = null;
+                        dialTeamId = null;
+                        dialTeamList = false;
                         dialItems = SettingsItems();
                         selIndex = 0;
                         mode = DialMode.SettingsMenu;
@@ -650,22 +759,32 @@ namespace TillerApp
                     }
                     else if (item.Id == BackId)
                     {
-                        OpenRing(null, dialFolderId); // back to the top level, on the folder we came from
+                        // one level up, on the item we came from
+                        if (dialFolderId != null) OpenRing(null, dialFolderId, dialTeamId);
+                        else if (dialTeamId != null && Store.Teams.Count > 1) OpenRing(null, TeamPrefix + dialTeamId, null, true);
+                        else OpenRing(null, TeamItemId);
+                    }
+                    else if (item.Id == TeamItemId) OpenTeam();
+                    else if (item.Id.StartsWith(TeamPrefix))
+                    {
+                        var t = Store.Team(int.TryParse(item.Id.Substring(TeamPrefix.Length), out var tid) ? tid : (int?)null);
+                        if (t != null) OpenTeamRoot(t);
                     }
                     else if (item.Folder)
                     {
-                        var children = Store.ChildrenOf(item.Id);
+                        var children = Store.ChildrenIn(dialTeamId, item.Id);
                         if (children.Count == 0)
-                            DialMessage(item.Name, Loc.T("EmptyFolder"));
+                            DialMessage(item.Name, Loc.T(dialTeamId == null ? "EmptyFolder" : "NoTeamProjects"));
                         else
                         {
                             // open on the running / last project if it is in this folder
-                            var current = Store.Find(running?.ProjectId ?? Store.Data.LastProjectId);
-                            OpenRing(item.Id, current?.ParentId == item.Id ? current.Id : children[0].Id);
+                            var current = Store.ProjectOf(running) ?? Store.FindIn(Store.Data.LastTeamId, Store.Data.LastProjectId);
+                            bool here = current != null && current.TeamId == dialTeamId && current.ParentId == item.Id;
+                            OpenRing(item.Id, here ? current.Id : children[0].Id, dialTeamId);
                         }
                     }
-                    else if (running != null && running.ProjectId == item.Id) StopTimer();
-                    else StartTimer(item.Id);
+                    else if (running != null && running.ProjectId == item.Id && running.TeamId == dialTeamId) StopTimer();
+                    else StartTimer(item.Id, dialTeamId);
                     break;
                 }
                 case DialMode.SettingsMenu:
@@ -715,10 +834,9 @@ namespace TillerApp
                     if (running != null) StopTimer();
                     else
                     {
-                        var last = Store.Find(Store.Data.LastProjectId);
-                        if (last == null || last.IsFolder) last = Store.Trackable.FirstOrDefault();
+                        var last = Store.NextProject;
                         if (last == null) DialMessage(Loc.T("NoProjectsDial"), Loc.T("CreateInApp"));
-                        else StartTimer(last.Id);
+                        else StartTimer(last.Id, last.TeamId);
                     }
                     break;
             }
@@ -756,7 +874,7 @@ namespace TillerApp
                     cost = v.Value.Cents < 0;
                 }
             }
-            var p = r == null ? null : Store.Find(r.ProjectId);
+            var p = Store.ProjectOf(r);
             widget.Update(Store.FullName(p), Ui.BrushOf(p?.Color), r == null ? (TimeSpan?)null : now - r.Start, amount, cost);
             if (widget.IsVisible) return;
             if (!widgetPlaced) widget.Place(Store.Data.Settings.WidgetLeft, Store.Data.Settings.WidgetTop); // before showing: no jump
@@ -784,7 +902,7 @@ namespace TillerApp
             tray.Icon = r != null ? iconRunning : iconIdle;
             stopItem.Enabled = r != null;
             string text = "Tiller Reborn";
-            if (r != null) text = $"▶ {Store.FullName(Store.Find(r.ProjectId))} {Fmt.Clock(DateTime.Now - r.Start)}";
+            if (r != null) text = $"▶ {Store.FullName(Store.ProjectOf(r))} {Fmt.Clock(DateTime.Now - r.Start)}";
             tray.Text = text.Length > 63 ? text.Substring(0, 63) : text;
         }
 
@@ -830,6 +948,8 @@ namespace TillerApp
             bool changed = false;
             int minEntryBefore = Store.Data.Settings.MinEntrySeconds;
             var token = st.Token;
+            bool personalSent = st.PersonalAccess; // otherwise the personal changes wait (teams only)
+            bool personal = true;
             try
             {
                 var server = SyncClient.Server(st);
@@ -839,18 +959,26 @@ namespace TillerApp
                 foreach (var batch in Store.PendingChanges())
                 {
                     batch.Cursor = cursor;
+                    batch.TeamCursors = Store.TeamCursors();
                     r = await SyncClient.SyncAsync(server, token, batch);
                     changed |= Store.ApplyRemote(r, batch.Settings);
+                    personal &= r.PersonalAccess != false;
                     cursor = r.Cursor;
                 }
-                while (r != null && r.More)
+                while (r != null && (r.More || Store.TakeTeamResync()))
                 {
-                    r = await SyncClient.SyncAsync(server, token, new SyncRequest { Cursor = cursor });
+                    r = await SyncClient.SyncAsync(server, token, new SyncRequest { Cursor = cursor, TeamCursors = Store.TeamCursors() });
                     changed |= Store.ApplyRemote(r);
+                    personal &= r.PersonalAccess != false;
                     cursor = r.Cursor;
                 }
-                if (st.Token == token) Store.CompleteSync(started, cursor); // not signed out meanwhile
-                SyncError = null;
+                if (st.Token == token) // not signed out meanwhile
+                {
+                    st.PersonalAccess = personal;
+                    Store.CompleteSync(started, cursor, personalSent && personal);
+                }
+                // no trial nor subscription, but in a team: the teams sync, the personal data stays on this PC
+                SyncError = personal ? null : Loc.T("SyncTeamsOnly");
                 syncFailures = 0;
                 syncPausedUntil = DateTime.MinValue;
             }
@@ -860,6 +988,7 @@ namespace TillerApp
                 if (st.Token == token) Store.SignOut();
                 Account = null;
                 SyncError = Loc.T("SyncSignedOut");
+                changed = true; // the teams are gone
             }
             catch (ApiException ex) when (ex.Status == 402)
             {
@@ -904,7 +1033,7 @@ namespace TillerApp
             }
             if (Store.Data.Settings.MinEntrySeconds != minEntryBefore) main.RefreshSettings(); // changed on the website
             main.RefreshSync();
-            if (syncAgain || (SyncError == null && Store.Data.Sync.SignedIn && Store.HasPendingChanges))
+            if (syncAgain || ((SyncError == null || !personal) && Store.Data.Sync.SignedIn && Store.HasPendingChanges))
             {
                 syncAgain = false;
                 syncSoon.Stop();
@@ -945,6 +1074,8 @@ namespace TillerApp
             Store.SignOut();
             Account = null;
             SyncError = null;
+            device.SetLed(Store.Running != null); // a team timer is gone with the teams
+            RefreshAll();
             main.RefreshSync();
             try { await SyncClient.LogoutAsync(server, token); } catch { } // best effort: the token is gone here anyway
         }

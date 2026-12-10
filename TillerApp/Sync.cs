@@ -29,6 +29,9 @@ namespace TillerApp
         public string Created { get; set; }
         public string Updated { get; set; }
         public bool Deleted { get; set; }
+        /// <summary>Team record (null = personal: not sent).</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? TeamId { get; set; }
     }
 
     public class SyncEntry
@@ -44,6 +47,14 @@ namespace TillerApp
         public string Currency { get; set; }
         public string Updated { get; set; }
         public bool Deleted { get; set; }
+        /// <summary>Team record (null = personal: not sent).</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? TeamId { get; set; }
+        /// <summary>Received only: who tracked a team entry (the leader sees everyone's).</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public long? UserId { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool FormerMember { get; set; }
     }
 
     /// <summary>Account settings shared with the website (last write wins on Updated).</summary>
@@ -64,6 +75,8 @@ namespace TillerApp
         /// <summary>Only when changed here since the last sync; null is not sent.</summary>
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public SyncSettings Settings { get; set; }
+        /// <summary>Last cursor received for each team ("team id" -> cursor).</summary>
+        public Dictionary<string, long> TeamCursors { get; set; } = new Dictionary<string, long>();
     }
 
     public class SyncResponse
@@ -73,6 +86,10 @@ namespace TillerApp
         public List<SyncProject> Projects { get; set; } = new List<SyncProject>();
         public List<SyncEntry> Entries { get; set; } = new List<SyncEntry>();
         public SyncSettings Settings { get; set; }
+        /// <summary>The teams of the account (null: server without teams).</summary>
+        public List<SyncTeam> Teams { get; set; }
+        /// <summary>False = no trial nor subscription: only the teams synced (null: older server = true).</summary>
+        public bool? PersonalAccess { get; set; }
     }
 
     public class AccountInfo
@@ -232,10 +249,12 @@ namespace TillerApp
         bool SettingsPending => Data.Settings.MinEntryUpdated != null && Data.Settings.MinEntryUpdated > PushedUntil;
 
         public bool HasPendingChanges =>
-            SettingsPending
-            || Data.Tombstones.Count > 0
-            || Data.Projects.Any(p => (p.Updated ?? DateTime.MaxValue) > PushedUntil)
-            || Data.Entries.Any(e => (e.Updated ?? DateTime.MaxValue) > PushedUntil);
+            (Data.Sync.PersonalAccess && (
+                SettingsPending
+                || Data.Tombstones.Any(t => t.TeamId == null)
+                || Data.Projects.Any(p => (p.Updated ?? DateTime.MaxValue) > PushedUntil)
+                || Data.Entries.Any(e => (e.Updated ?? DateTime.MaxValue) > PushedUntil)))
+            || HasPendingTeamChanges;
 
         static SyncProject ToWire(Project p) => new SyncProject
         {
@@ -270,22 +289,25 @@ namespace TillerApp
         /// Always at least one request (possibly empty: it still fetches the server's changes).</summary>
         public List<SyncRequest> PendingChanges()
         {
-            var since = PushedUntil;
+            // no personal access (see SyncState.PersonalAccess): the personal changes wait, the teams sync
+            var since = Data.Sync.PersonalAccess ? PushedUntil : DateTime.MaxValue;
+            bool personal = Data.Sync.PersonalAccess;
             var projects = Data.Projects.Where(p => (p.Updated ?? DateTime.MaxValue) > since).Select(ToWire)
-                .Concat(Data.Tombstones.Where(t => t.IsProject).Select(t => new SyncProject
+                .Concat(Data.Tombstones.Where(t => personal && t.IsProject && t.TeamId == null).Select(t => new SyncProject
                 {
                     Id = t.Id, Name = "", Updated = SyncClient.ToWire(t.Updated), Deleted = true,
                 }));
             var entries = Data.Entries.Where(e => (e.Updated ?? DateTime.MaxValue) > since).Select(ToWire)
-                .Concat(Data.Tombstones.Where(t => !t.IsProject && t.Start != null).Select(t => new SyncEntry
+                .Concat(Data.Tombstones.Where(t => personal && !t.IsProject && t.Start != null && t.TeamId == null).Select(t => new SyncEntry
                 {
                     Id = t.Id, ProjectId = t.ProjectId, Start = SyncClient.ToWire(t.Start),
                     End = SyncClient.ToWire(t.End), Updated = SyncClient.ToWire(t.Updated), Deleted = true,
-                }));
+                }))
+                .Concat(PendingTeamEntries());
 
             // projects first: entries refer to them
             var batches = new List<SyncRequest> { new SyncRequest() };
-            if (SettingsPending)
+            if (personal && SettingsPending)
                 batches[0].Settings = new SyncSettings
                 {
                     MinEntrySeconds = Data.Settings.MinEntrySeconds,
@@ -313,7 +335,8 @@ namespace TillerApp
             bool changed = false;
             var projectTombs = new Dictionary<string, Tombstone>();
             var entryTombs = new Dictionary<string, Tombstone>();
-            foreach (var t in Data.Tombstones) (t.IsProject ? projectTombs : entryTombs)[t.Id] = t;
+            foreach (var t in Data.Tombstones)
+                if (t.TeamId == null) (t.IsProject ? projectTombs : entryTombs)[t.Id] = t;
 
             foreach (var rp in r.Projects ?? new List<SyncProject>())
             {
@@ -397,6 +420,7 @@ namespace TillerApp
                 local.Updated = updated;
                 changed = true;
             }
+            changed |= ApplyTeams(r.Teams);
             return changed;
         }
 
@@ -418,12 +442,18 @@ namespace TillerApp
         }
 
         /// <summary>After a successful sync: remember what was sent and received, tidy up, save.</summary>
-        public void CompleteSync(DateTime started, long cursor)
+        /// <param name="personalSent">The personal changes were sent and the server took them (personal access).</param>
+        public void CompleteSync(DateTime started, long cursor, bool personalSent = true)
         {
-            Data.Sync.PushedUntil = started;
+            if (personalSent)
+            {
+                Data.Sync.PushedUntil = started;
+                Data.Tombstones.RemoveAll(t => t.TeamId == null && t.Updated < started); // sent
+            }
+            Data.Sync.TeamsPushedUntil = started;
+            Data.Tombstones.RemoveAll(t => t.TeamId != null && t.Updated < started);
             Data.Sync.Cursor = cursor;
             Data.Sync.LastSync = DateTime.UtcNow;
-            Data.Tombstones.RemoveAll(t => t.Updated < started); // sent
             Tidy();
             Save();
         }
@@ -442,14 +472,18 @@ namespace TillerApp
                     p.Updated = stamp;
                 }
             // one running timer at most: started on two computers -> the older one stops when the newer started
-            var running = Data.Entries.Where(e => e.End == null).OrderByDescending(e => e.Start).ToList();
+            var running = AllMine.Where(e => e.End == null).OrderByDescending(e => e.Start).ToList();
             for (int i = 1; i < running.Count; i++)
             {
                 var e = running[i];
                 e.End = running[0].Start > e.Start ? running[0].Start : e.Start;
                 e.Updated = stamp;
             }
-            if (Data.LastProjectId != null && Find(Data.LastProjectId) == null) Data.LastProjectId = null;
+            if (Data.LastProjectId != null && FindIn(Data.LastTeamId, Data.LastProjectId) == null)
+            {
+                Data.LastProjectId = null;
+                Data.LastTeamId = null;
+            }
         }
 
         public void SignIn(string serverUrl, string email, string token)
@@ -461,6 +495,7 @@ namespace TillerApp
             st.Cursor = 0;          // receive everything the account has
             st.PushedUntil = null;  // and send everything this PC has
             st.LastSync = null;
+            ForgetTeams();          // the teams come from the account
             Save();
         }
 
@@ -472,6 +507,7 @@ namespace TillerApp
             st.Cursor = 0;
             st.PushedUntil = null;
             st.LastSync = null;
+            ForgetTeams();          // no teams without an account
             Save();
         }
     }

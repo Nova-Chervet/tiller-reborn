@@ -70,6 +70,18 @@ namespace TillerApp
         public string Name { get; set; }
         public Brush Brush { get; set; }
         public UiControls.ControlAppearance Appearance { get; set; }
+        /// <summary>Team project (null = personal).</summary>
+        public int? TeamId { get; set; }
+        public bool Enabled { get; set; } = true;
+    }
+
+    /// <summary>The projects of one team on the timer page.</summary>
+    public class TeamChips
+    {
+        public string Title { get; set; }
+        public string Subtitle { get; set; }
+        public Visibility SubtitleVisibility { get; set; }
+        public List<ChipRow> Chips { get; set; }
     }
 
     public class TodayRow : LiveRow
@@ -303,15 +315,39 @@ namespace TillerApp
                     ? UiControls.ControlAppearance.Primary
                     : UiControls.ControlAppearance.Secondary
             }).ToList();
-            NoProjectsHome.Visibility = projects.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            // the team projects, one group per team (never mixed with the personal ones); one timer for all
+            var teams = app.Store.Teams.Select(t =>
+            {
+                var sub = t.ReadOnly ? Loc.T("TeamReadOnly") : t.Projects.Count == 0 ? Loc.T("NoTeamProjects") : null;
+                return new TeamChips
+                {
+                    Title = t.Name,
+                    Subtitle = sub,
+                    SubtitleVisibility = sub == null ? Visibility.Collapsed : Visibility.Visible,
+                    Chips = app.Store.TeamTrackable(t).Select(p => new ChipRow
+                    {
+                        Id = p.Id,
+                        TeamId = t.Id,
+                        Enabled = !t.ReadOnly,
+                        Name = app.Store.FullName(p),
+                        Brush = Ui.BrushOf(p.Color),
+                        Appearance = running != null && running.TeamId == t.Id && running.ProjectId == p.Id
+                            ? UiControls.ControlAppearance.Primary
+                            : UiControls.ControlAppearance.Secondary
+                    }).ToList(),
+                };
+            }).ToList();
+            TeamQuickStartList.ItemsSource = teams;
+            NoProjectsHome.Visibility = projects.Count == 0 && teams.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
             var today = DateTime.Today;
-            var rows = app.Store.Data.Entries
+            var rows = app.Store.AllMine
                 .Where(e => (e.End ?? DateTime.Now) > today)
                 .OrderByDescending(e => e.Start)
                 .Select(e =>
                 {
-                    var p = app.Store.Find(e.ProjectId);
+                    var p = app.Store.ProjectOf(e);
+                    var team = app.Store.Team(e.TeamId);
                     var shown = (e.End ?? DateTime.Now) - (e.Start > today ? e.Start : today); // today's part
                     return new TodayRow
                     {
@@ -319,7 +355,7 @@ namespace TillerApp
                         AmountText = AmountOf(e, shown),
                         AmountIsCost = app.Store.EntryRate(e)?.IsCost == true,
                         Note = e.Note,
-                        Name = app.Store.FullName(p) ?? "?",
+                        Name = (team != null ? team.Name + " › " : "") + (app.Store.FullName(p) ?? "?"),
                         Brush = Ui.BrushOf(p?.Color),
                         RangeText = e.Start.ToString("HH:mm:ss") + "  →  " + (e.End.HasValue ? e.End.Value.ToString("HH:mm:ss") : Loc.T("RunningShort")),
                         DurationText = Fmt.Long((e.End ?? DateTime.Now) - e.Start)
@@ -342,11 +378,12 @@ namespace TillerApp
         {
             var r = app.Store.Running;
             var now = DateTime.Now;
-            double todaySeconds = Stats.Total(app.Store.Data.Entries, now.Date, now.Date.AddDays(1), now);
+            var mine = app.Store.AllMine.ToList(); // personal and team: all my time today
+            double todaySeconds = Stats.Total(mine, now.Date, now.Date.AddDays(1), now);
             TodayTotalText.Text = Loc.F("TodayTotalFmt", Fmt.Long(TimeSpan.FromSeconds(todaySeconds)));
             if (app.Store.ShowAmounts)
             {
-                var todayValue = Money.Format(app.Store.ValueIn(now.Date, now.Date.AddDays(1), now), true);
+                var todayValue = Money.Format(app.Store.ValueIn(now.Date, now.Date.AddDays(1), now, null, mine), true);
                 if (todayValue.Length > 0) TodayTotalText.Text += " · " + todayValue;
             }
             var runningAmount = r == null ? null : AmountOf(r, now - r.Start);
@@ -374,7 +411,7 @@ namespace TillerApp
             }
             else
             {
-                var p = app.Store.Find(r.ProjectId);
+                var p = app.Store.ProjectOf(r);
                 TimerClock.Text = Fmt.Clock(now - r.Start);
                 TimerClock.Opacity = 1;
                 TimerText.Text = Loc.F("RunningFmt", app.Store.FullName(p));
@@ -808,6 +845,10 @@ namespace TillerApp
 
             SyncAccountText.Text = Loc.F("SignedInFmt", st.Email);
             SyncPlanText.Text = PlanText(app.Account);
+            foreach (var t in app.Store.Teams) // the account's teams (managed on the website)
+                SyncPlanText.Text += (SyncPlanText.Text.Length > 0 ? "\n" : "")
+                    + Loc.F("TeamInfoFmt", t.Name, Loc.T(t.IsLeader ? "RoleLeader" : "RoleMember"))
+                    + (t.ReadOnly ? " · " + Loc.T("TeamReadOnlyShort") : "");
             SyncPlanText.Visibility = SyncPlanText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             SyncStatusText.Text = app.Syncing ? Loc.T("SyncInProgress")
                 : app.SyncError ?? (st.LastSync == null ? Loc.T("SyncNever")
@@ -1194,7 +1235,11 @@ namespace TillerApp
         {
             if (refreshing) return;
             var id = SelectedProjectId;
-            if (id != null && !app.Store.IsFolder(id)) app.Store.Data.LastProjectId = id;
+            if (id != null && !app.Store.IsFolder(id))
+            {
+                app.Store.Data.LastProjectId = id;
+                app.Store.Data.LastTeamId = null;
+            }
             RefreshEntries();
         }
 
@@ -1205,13 +1250,13 @@ namespace TillerApp
                 app.StopTimer();
                 return;
             }
-            var id = app.Store.NextProject?.Id;
-            if (id == null)
+            var next = app.Store.NextProject;
+            if (next == null)
             {
                 await AskAsync(Loc.T("NoSelectionTitle"), Loc.T("NoProjects"), null, Loc.T("OK"));
                 return;
             }
-            app.StartTimer(id);
+            app.StartTimer(next.Id, next.TeamId);
         }
 
         void QuickStart_Click(object sender, RoutedEventArgs e)
@@ -1219,9 +1264,19 @@ namespace TillerApp
             var id = (sender as FrameworkElement)?.Tag as string;
             if (id == null) return;
             var running = app.Store.Running;
-            if (running != null && running.ProjectId == id) app.StopTimer();
+            if (running != null && running.ProjectId == id && running.TeamId == null) app.StopTimer();
             else app.StartTimer(id);
         }
+
+        void TeamQuickStart_Click(object sender, RoutedEventArgs e)
+        {
+            if (!((sender as FrameworkElement)?.Tag is ChipRow chip) || chip.TeamId == null) return;
+            var running = app.Store.Running;
+            if (running != null && running.ProjectId == chip.Id && running.TeamId == chip.TeamId) app.StopTimer();
+            else app.StartTimer(chip.Id, chip.TeamId);
+        }
+
+        void ManageTeam_Click(object sender, RoutedEventArgs e) => App.OpenUrl(SyncClient.SiteUrl + "/team");
 
         async void New_Click(object sender, RoutedEventArgs e)
         {
@@ -1234,6 +1289,7 @@ namespace TillerApp
             var p = app.Store.AddProject(name.Trim(), dialogColor, false, dialogParent);
             app.Store.SetProjectRate(p.Id, dialogRateKind, dialogRate, dialogCurrency);
             app.Store.Data.LastProjectId = p.Id;
+            app.Store.Data.LastTeamId = null;
             pendingSelect = p.Id;
             ProjectsList.SelectedItem = null;
             app.RefreshAll();
@@ -1304,10 +1360,11 @@ namespace TillerApp
         /// <summary>Entry dialog (start, end, comment) of an entry: pencil in the lists, click in the calendar.</summary>
         void OpenEntryDialog(string id)
         {
-            var entry = app.Store.Data.Entries.FirstOrDefault(x => x.Id == id);
+            var entry = app.Store.FindEntry(id);
             if (entry == null) return;
             editEntryId = entry.Id;
-            EntryProjectText.Text = app.Store.FullName(app.Store.Find(entry.ProjectId)) ?? "?";
+            var team = app.Store.Team(entry.TeamId);
+            EntryProjectText.Text = (team != null ? team.Name + " › " : "") + (app.Store.FullName(app.Store.ProjectOf(entry)) ?? "?");
             EntryStartDate.SelectedDate = entry.Start.Date;
             EntryStartTime.Text = entry.Start.ToString("HH:mm:ss");
             // a running timer keeps running unless "Stop the timer at" is ticked; its end is offered as now
@@ -1367,7 +1424,7 @@ namespace TillerApp
 
         void SaveEntryDialog()
         {
-            var entry = app.Store.Data.Entries.FirstOrDefault(x => x.Id == editEntryId);
+            var entry = app.Store.FindEntry(editEntryId);
             if (entry == null) { CloseEntryDialog(); return; } // deleted meanwhile (sync)
             bool keepRunning = entry.End == null && EntryStopCheck.IsChecked != true;
             var start = ReadDateTime(EntryStartDate, EntryStartTime);
@@ -1401,7 +1458,7 @@ namespace TillerApp
         async void DeleteEntry_Click(object sender, RoutedEventArgs e)
         {
             var id = (sender as FrameworkElement)?.Tag as string;
-            var entry = app.Store.Data.Entries.FirstOrDefault(x => x.Id == id);
+            var entry = app.Store.FindEntry(id);
             if (entry == null || !entry.End.HasValue) return;
             var ok = await AskAsync(Loc.T("DeleteEntryTitle"),
                 string.Format(Loc.Culture, "{0:dddd dd MMMM, HH:mm:ss} → {1:HH:mm:ss} ({2})",

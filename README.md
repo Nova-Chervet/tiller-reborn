@@ -53,6 +53,11 @@ Windows 10/11 desktop app, C# / .NET 10, WPF with [WPF-UI](https://github.com/le
   With the dial closed, a double tap shows them for the current project. Any gesture goes back.
 - **⚙ Settings** in the dial: adjust rotation sensitivity and the minimum entry length
   (shorter entries are discarded) with the Tiller itself, or open the app window.
+- **Teams** (signed in, Team plan on the website): the team's projects appear on the Timer page, in a
+  group of their own, and behind a single **Team** entry on the dial, so they never mix with your
+  personal ones. There is still one timer: starting a team project stops a personal one and back.
+  Folders and projects of a team are managed by its leader on the website; a member sees only their
+  own time (and their own private rate, if they set one). Signed out, there are no teams.
 - Lives in the notification area; reconnects automatically when the Tiller is unplugged;
   a running timer survives an app restart.
 - Data is stored locally in `%APPDATA%\TillerNova\data.json`.

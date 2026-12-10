@@ -32,6 +32,9 @@ namespace TillerApp
         public string Currency { get; set; }
         /// <summary>UTC time of the last change, for sync ("last change wins").</summary>
         public DateTime? Updated { get; set; }
+        /// <summary>Team the folder / project belongs to (see Team.cs); null = personal.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? TeamId { get; set; }
     }
 
     /// <summary>Project colours offered in the app (readable with white text, nice on dark and light themes).</summary>
@@ -66,6 +69,15 @@ namespace TillerApp
         public string Currency { get; set; }
         /// <summary>UTC time of the last change, for sync ("last change wins").</summary>
         public DateTime? Updated { get; set; }
+        /// <summary>Team of the entry (its project is a team project); null = personal.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? TeamId { get; set; }
+        /// <summary>Team entries seen by the leader: the member who tracked it; null = mine.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public long? UserId { get; set; }
+        /// <summary>Time of a member whose account was deleted (given to the leader).</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool FormerMember { get; set; }
 
         /// <summary>Same limit as the website and the server.</summary>
         public const int NoteMax = 50;
@@ -173,6 +185,9 @@ namespace TillerApp
         public string ProjectId { get; set; }
         public DateTime? Start { get; set; }
         public DateTime? End { get; set; }
+        /// <summary>Entry of a team (null = personal).</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? TeamId { get; set; }
     }
 
     /// <summary>Account and sync state. Empty Token = not signed in, the app stays 100 % local.</summary>
@@ -206,6 +221,11 @@ namespace TillerApp
         public long Cursor { get; set; }
         /// <summary>Local changes made before this UTC time have been sent.</summary>
         public DateTime? PushedUntil { get; set; }
+        /// <summary>Same for the team records (they still sync when the personal data does not: see PersonalAccess).</summary>
+        public DateTime? TeamsPushedUntil { get; set; }
+        /// <summary>False when the server said the account has no trial nor subscription but is in a team:
+        /// only the teams sync, the personal changes wait here.</summary>
+        public bool PersonalAccess { get; set; } = true;
         public DateTime? LastSync { get; set; }
 
         public bool SignedIn => !string.IsNullOrEmpty(Token);
@@ -278,6 +298,10 @@ namespace TillerApp
         public List<Project> Projects { get; set; } = new List<Project>();
         public List<TimeEntry> Entries { get; set; } = new List<TimeEntry>();
         public string LastProjectId { get; set; }
+        /// <summary>Team of LastProjectId (null = personal project).</summary>
+        public int? LastTeamId { get; set; }
+        /// <summary>Teams of the signed-in account (Team.cs): kept only while signed in.</summary>
+        public List<TeamSpace> Teams { get; set; } = new List<TeamSpace>();
         public string Language { get; set; } = "en";
         public AppSettings Settings { get; set; } = new AppSettings();
         public List<Tombstone> Tombstones { get; set; } = new List<Tombstone>();
@@ -316,6 +340,7 @@ namespace TillerApp
             if (s.Data.Settings == null) s.Data.Settings = new AppSettings();
             if (s.Data.Tombstones == null) s.Data.Tombstones = new List<Tombstone>();
             if (s.Data.Sync == null) s.Data.Sync = new SyncState();
+            s.LoadTeams();
             // data from before sync: everything counts as changed now, so the first sync sends it all
             var stamp = Stamp();
             foreach (var p in s.Data.Projects) if (p.Updated == null) p.Updated = stamp;
@@ -362,7 +387,7 @@ namespace TillerApp
             Data.Tombstones.Add(new Tombstone { IsProject = true, Id = p.Id, Updated = Stamp() });
 
         void Bury(TimeEntry e) =>
-            Data.Tombstones.Add(new Tombstone { Id = e.Id, Updated = Stamp(), ProjectId = e.ProjectId, Start = e.Start, End = e.End });
+            Data.Tombstones.Add(new Tombstone { Id = e.Id, Updated = Stamp(), ProjectId = e.ProjectId, Start = e.Start, End = e.End, TeamId = e.TeamId });
 
         public void Save()
         {
@@ -375,7 +400,8 @@ namespace TillerApp
         public Project Find(string id) =>
             id == null ? null : Data.Projects.FirstOrDefault(p => p.Id == id);
 
-        public TimeEntry Running => Data.Entries.FirstOrDefault(e => e.End == null);
+        /// <summary>The running entry: personal or on a team project (one timer at most, across all spaces).</summary>
+        public TimeEntry Running => AllMine.FirstOrDefault(e => e.End == null);
 
         // ------------------------------------------------------------ folders
 
@@ -448,8 +474,9 @@ namespace TillerApp
         {
             get
             {
-                var last = Find(Data.LastProjectId);
-                return last != null && !last.IsFolder ? last : Trackable.FirstOrDefault();
+                var last = FindIn(Data.LastTeamId, Data.LastProjectId);
+                if (last != null && !last.IsFolder && CanTrackIn(last.TeamId)) return last;
+                return Trackable.FirstOrDefault() ?? Data.Teams.Where(t => !t.ReadOnly).SelectMany(t => TeamTrackable(t)).FirstOrDefault();
             }
         }
 
@@ -457,7 +484,7 @@ namespace TillerApp
         public string FullName(Project p)
         {
             if (p == null) return null;
-            var parent = Find(p.ParentId);
+            var parent = FindIn(p.TeamId, p.ParentId);
             return parent == null ? p.Name : parent.Name + " › " + p.Name;
         }
 
@@ -568,6 +595,7 @@ namespace TillerApp
             var e = new TimeEntry { Id = Guid.NewGuid().ToString("N"), ProjectId = projectId, Start = WholeSecond(DateTime.Now), Updated = Stamp() };
             Data.Entries.Add(e);
             Data.LastProjectId = projectId;
+            Data.LastTeamId = null;
             Commit();
             return e;
         }
@@ -596,7 +624,7 @@ namespace TillerApp
             if ((r.End.Value - r.Start).TotalSeconds < Data.Settings.MinEntrySeconds)
             {
                 Bury(r); // it may already be on the server, as a running timer
-                Data.Entries.Remove(r);
+                ListOf(r)?.Remove(r);
                 discarded = true;
             }
             Commit();
@@ -613,8 +641,9 @@ namespace TillerApp
         /// entry length (refused, never deleted), no overlap with another entry (compared to the second too).</summary>
         public string UpdateEntry(string id, DateTime start, DateTime? end, string note)
         {
-            var e = Data.Entries.FirstOrDefault(x => x.Id == id);
+            var e = FindEntry(id);
             if (e == null) return null;
+            if (!CanTrackIn(e.TeamId)) return Loc.T("TeamReadOnly");
             if (e.End != null && end == null) end = e.End; // stopped elsewhere meanwhile: keep it stopped
             start = WholeSecond(start);
             end = end == null ? (DateTime?)null : WholeSecond(end.Value);
@@ -631,12 +660,12 @@ namespace TillerApp
                 int min = Data.Settings.MinEntrySeconds;
                 if (end != null && (end.Value - start).TotalSeconds < min) return Loc.F("EditTooShortFmt", min);
                 var stop = end ?? now;
-                var clash = Data.Entries
-                    .Where(o => o.Id != id && WholeSecond(o.Start) < stop && WholeSecond(o.End ?? now) > start)
+                var clash = AllMine
+                    .Where(o => o != e && WholeSecond(o.Start) < stop && WholeSecond(o.End ?? now) > start)
                     .OrderBy(o => o.Start)
                     .FirstOrDefault();
                 if (clash != null)
-                    return Loc.F("EditOverlapFmt", FullName(Find(clash.ProjectId)) ?? "?",
+                    return Loc.F("EditOverlapFmt", FullName(ProjectOf(clash)) ?? "?",
                         clash.Start.ToString("ddd dd MMM HH:mm:ss", Loc.Culture),
                         clash.End?.ToString("HH:mm:ss") ?? Loc.T("RunningShort"));
             }
@@ -651,8 +680,10 @@ namespace TillerApp
 
         public void DeleteEntry(string id)
         {
-            foreach (var gone in Data.Entries.Where(x => x.Id == id)) Bury(gone);
-            Data.Entries.RemoveAll(e => e.Id == id);
+            var e = FindEntry(id);
+            if (e == null || !CanTrackIn(e.TeamId)) return;
+            Bury(e);
+            ListOf(e)?.Remove(e);
             Commit();
         }
 
@@ -706,7 +737,7 @@ namespace TillerApp
         /// <summary>Rate an entry is valued at: its own copy, else its project's; null when the project has no rate.</summary>
         public RateInfo EntryRate(TimeEntry e)
         {
-            var current = ProjectRate(Find(e.ProjectId));
+            var current = e.TeamId == null ? ProjectRate(Find(e.ProjectId)) : TeamProjectRate(ProjectOf(e));
             if (current == null) return null;
             if (Money.IsKind(e.RateKind) && e.Rate != null && Money.IsCurrency(e.Currency))
                 return new RateInfo { Kind = e.RateKind, Cents = Money.Cents(e.Rate.Value), Currency = e.Currency };
@@ -735,10 +766,11 @@ namespace TillerApp
         }
 
         /// <summary>Amount of the time inside [from, to) (running entries up to now), per currency.</summary>
-        public Dictionary<string, long> ValueIn(DateTime from, DateTime to, DateTime now, Func<TimeEntry, bool> filter = null)
+        public Dictionary<string, long> ValueIn(DateTime from, DateTime to, DateTime now, Func<TimeEntry, bool> filter = null,
+            IEnumerable<TimeEntry> source = null)
         {
             var totals = new Dictionary<string, long>();
-            foreach (var e in Data.Entries)
+            foreach (var e in source ?? Data.Entries)
             {
                 if (filter != null && !filter(e)) continue;
                 var start = e.Start > from ? e.Start : from;
