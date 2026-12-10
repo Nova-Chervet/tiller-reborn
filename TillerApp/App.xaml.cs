@@ -18,6 +18,15 @@ namespace TillerApp
 
         Mutex singleInstance;
         TillerDevice device;
+        /// <summary>Timeular cube, while enabled in the settings (null otherwise).</summary>
+        TimeularDevice cube;
+        /// <summary>Last face of the cube on top (0 = dock), null until read.</summary>
+        int? cubeFace;
+        /// <summary>Folder face the cube went through: the other faces run that folder's projects until the dock (null = first level).</summary>
+        int? cubeFolderFace;
+        /// <summary>A flip is acted on once the cube has rested on a face for a moment (not each face it rolls over).</summary>
+        DispatcherTimer cubeSettle;
+        int cubePendingFace;
         MainWindow main;
         DialWindow dial;
         /// <summary>Timer widget, shown while the main window is hidden (setting ShowWidget).</summary>
@@ -187,6 +196,11 @@ namespace TillerApp
             device.SetLed(Store.Running != null); // a timer may have been running when the app was closed
             device.Start();
 
+            // Timeular cube (optional)
+            cubeSettle = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(800) };
+            cubeSettle.Tick += (s, a) => { cubeSettle.Stop(); ApplyCubeFace(cubePendingFace); };
+            StartCube();
+
             tick = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             tick.Tick += (s, a) => Tick();
             tick.Start();
@@ -224,6 +238,7 @@ namespace TillerApp
         protected override void OnExit(ExitEventArgs e)
         {
             device?.Dispose();
+            cube?.Dispose();
             if (tray != null) { tray.Visible = false; tray.Dispose(); }
             if (ownsMutex) { try { singleInstance.ReleaseMutex(); } catch { } }
             base.OnExit(e);
@@ -406,6 +421,172 @@ namespace TillerApp
             device.SetTapMinMs(st.TapMinMs);
             main.RefreshSettings();
         }
+
+        // ------------------------------------------------------------ Timeular cube
+
+        /// <summary>Face of the cube on top (0 = dock), null when unknown or the cube is off.</summary>
+        public int? CubeTopFace => cube == null ? null : cubeFace;
+        /// <summary>Folder face the cube is in (null = first level).</summary>
+        public int? CubeFolderFace => cube == null ? null : cubeFolderFace;
+
+        void StartCube()
+        {
+            var st = Store.Data.Settings;
+            if (cube != null || !st.TimeularEnabled) return;
+            cubeFace = null;
+            cubeFolderFace = null;
+            var dev = new TimeularDevice(st.TimeularAddress);
+            cube = dev;
+            // events still queued from a cube switched off meanwhile are dropped (cube != dev)
+            dev.AddressFound += a => Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (cube != dev) return;
+                Store.Data.Settings.TimeularAddress = a;
+                Store.Save();
+            }));
+            dev.ConnectionChanged += c => Dispatcher.BeginInvoke(new Action(() => { if (cube == dev) main.SetCubeConnected(c); }));
+            dev.FaceChanged += (f, fromConnect) => Dispatcher.BeginInvoke(new Action(() => { if (cube == dev) OnCubeFace(f); }));
+            main.SetCubeConnected(false);
+            dev.Start();
+        }
+
+        void StopCube()
+        {
+            cubeSettle?.Stop();
+            cube?.Dispose();
+            cube = null;
+            cubeFace = null;
+            cubeFolderFace = null;
+            main.SetCubeConnected(null);
+        }
+
+        /// <summary>Cube switched on / off in the settings (this PC only).</summary>
+        public void SetCubeEnabled(bool on)
+        {
+            var st = Store.Data.Settings;
+            if (st.TimeularEnabled == on) return;
+            st.TimeularEnabled = on;
+            Store.Save();
+            if (on) StartCube(); else StopCube();
+            main.RefreshSettings();
+        }
+
+        /// <summary>Forgets the remembered cube: the next one found by its name is used (another cube, a new battery…).</summary>
+        public void ForgetCube()
+        {
+            Store.Data.Settings.TimeularAddress = null;
+            Store.Save();
+            StopCube();
+            StartCube();
+            main.RefreshSettings();
+        }
+
+        /// <summary>Project of a face, chosen in the settings (projectId null: no project).</summary>
+        public void SetCubeFace(int face, string projectId, int? teamId)
+        {
+            var faces = Store.Data.Settings.TimeularFaces;
+            var old = faces.FirstOrDefault(f => f.Face == face);
+            faces.RemoveAll(f => f.Face == face);
+            if (projectId != null)
+                faces.Add(new CubeFace
+                {
+                    Face = face, ProjectId = projectId, TeamId = teamId,
+                    // the same folder chosen again keeps its faces
+                    Inside = old != null && old.ProjectId == projectId && old.TeamId == teamId ? old.Inside : null,
+                });
+            if (cubeFolderFace == face) cubeFolderFace = null;
+            Store.Save();
+        }
+
+        /// <summary>Project of a face while in the folder of folderFace (projectId null: no project).</summary>
+        public void SetCubeFolderFace(int folderFace, int face, string projectId, int? teamId)
+        {
+            var folder = Store.Data.Settings.TimeularFaces.FirstOrDefault(f => f.Face == folderFace);
+            if (folder == null || face == folderFace) return;
+            folder.Inside ??= new List<CubeFace>();
+            folder.Inside.RemoveAll(f => f.Face == face);
+            if (projectId != null) folder.Inside.Add(new CubeFace { Face = face, ProjectId = projectId, TeamId = teamId });
+            Store.Save();
+        }
+
+        /// <summary>The folder of a face mapping, or null if it is not (or no longer) a folder.</summary>
+        Project CubeFolderOf(CubeFace map)
+        {
+            var p = map == null ? null : Store.FindIn(map.TeamId, map.ProjectId);
+            return p != null && p.IsFolder ? p : null;
+        }
+
+        /// <summary>A face read from the cube: on a flip, or when (re)connecting. The first reading after the start
+        /// only learns where the cube lies (it does not start a timer by itself); a reading equal to the last one
+        /// (reconnection) changes nothing; a different one acts, even after a gap (the cube was flipped meanwhile).</summary>
+        void OnCubeFace(int face)
+        {
+            if (cube == null || face < 0 || face > 8) return;
+            bool first = cubeFace == null, same = cubeFace == face;
+            cubeFace = face;
+            main.CubeFaceChanged();
+            if (first || same) return;
+            if (main.CubeSetupActive) return; // assigning the faces in the settings: flips only show which face is up
+            cubePendingFace = face;
+            cubeSettle.Stop();
+            cubeSettle.Start();
+        }
+
+        void ApplyCubeFace(int face)
+        {
+            if (cube == null || face != cubeFace) return;
+            var running = Store.Running;
+            var faces = Store.Data.Settings.TimeularFaces;
+            if (face == 0)
+            {
+                cubeFolderFace = null; // the dock goes back to the first level
+                main.CubeFaceChanged();
+                if (running != null) StopTimer(); // and pauses
+                return;
+            }
+
+            // in a folder: the other faces run its projects
+            var folderMap = cubeFolderFace == null ? null : faces.FirstOrDefault(f => f.Face == cubeFolderFace);
+            var folder = CubeFolderOf(folderMap);
+            if (cubeFolderFace != null && folder == null) cubeFolderFace = null; // folder gone meanwhile
+            if (folder != null)
+            {
+                if (face == cubeFolderFace) { ShowCubeFolder(folder); return; } // back on the folder face: nothing changes
+                var inner = folderMap.Inside?.FirstOrDefault(f => f.Face == face);
+                var ip = inner == null ? null : Store.FindIn(inner.TeamId, inner.ProjectId);
+                if (ip == null || ip.IsFolder)
+                {
+                    if (running != null) StopTimer();
+                    DialMessage(Loc.F("CubeFaceFmt", face), Loc.F("CubeUnassignedInFmt", folder.Name));
+                    return;
+                }
+                if (running != null && running.ProjectId == ip.Id && running.TeamId == inner.TeamId) return;
+                StartTimer(ip.Id, inner.TeamId);
+                return;
+            }
+
+            var map = faces.FirstOrDefault(f => f.Face == face);
+            var p = map == null ? null : Store.FindIn(map.TeamId, map.ProjectId);
+            if (p != null && p.IsFolder)
+            {
+                // a folder face: enter it, the running timer goes on until a project of the folder is chosen
+                cubeFolderFace = face;
+                main.CubeFaceChanged();
+                ShowCubeFolder(p);
+                return;
+            }
+            if (p == null)
+            {
+                // a face without a project: what runs no longer matches the cube
+                if (running != null) StopTimer();
+                DialMessage(Loc.F("CubeFaceFmt", face), Loc.T("CubeUnassigned"));
+                return;
+            }
+            if (running != null && running.ProjectId == p.Id && running.TeamId == map.TeamId) return;
+            StartTimer(p.Id, map.TeamId);
+        }
+
+        void ShowCubeFolder(Project folder) => DialMessage("📁 " + folder.Name, Loc.T("CubeFolderHint"));
 
         // ------------------------------------------------------------ Tiller dial
 

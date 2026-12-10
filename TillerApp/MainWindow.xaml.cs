@@ -199,11 +199,35 @@ namespace TillerApp
 
         // ============================================================ refresh
 
+        /// <summary>Timeular cube: null = switched off, else connected or not.</summary>
+        bool? cubeConnected;
+
         public void SetConnected(bool isConnected)
         {
             connected = isConnected;
-            StatusDot.Fill = connected ? GreenBrush : GreyBrush;
-            StatusText.Text = Loc.T(connected ? "Connected" : "Disconnected");
+            UpdateStatus();
+        }
+
+        public void SetCubeConnected(bool? isConnected)
+        {
+            cubeConnected = isConnected;
+            UpdateStatus();
+            RefreshCubeStatus();
+        }
+
+        /// <summary>Bottom of the sidebar: the Tiller, and the cube when it is switched on. With the cube on, a missing
+        /// Tiller is not mentioned (the cube may be all there is on this PC).</summary>
+        void UpdateStatus()
+        {
+            var parts = new List<string>();
+            if (cubeConnected == null) parts.Add(Loc.T(connected ? "Connected" : "Disconnected"));
+            else
+            {
+                if (connected) parts.Add(Loc.T("Connected"));
+                parts.Add(Loc.T(cubeConnected == true ? "CubeConnected" : "CubeSearching"));
+            }
+            StatusDot.Fill = connected || cubeConnected == true ? GreenBrush : GreyBrush;
+            StatusText.Text = string.Join("\n", parts);
         }
 
         public void OnLanguageChanged()
@@ -818,6 +842,190 @@ namespace TillerApp
             refreshing = false;
             RefreshUpdate();
             RefreshSync();
+            RefreshCube();
+        }
+
+        // ------------------------------------------------------------ Timeular cube
+
+        /// <summary>The faces are being assigned: the settings page is in front. Flips then only show which face is up.</summary>
+        public bool CubeSetupActive => page == "settings" && IsVisible && IsActive && WindowState != WindowState.Minimized;
+
+        bool cubeRefreshing;
+        /// <summary>Projects offered and folder faces when the rows were built (rebuilt only when it changes,
+        /// so that a list being opened is not closed by a refresh).</summary>
+        string cubeOptionsSig;
+
+        /// <summary>One line of the cube card: a face at the first level (FolderFace null) or inside a folder face.</summary>
+        sealed class CubeRow
+        {
+            public int Face;
+            public int? FolderFace;
+            public TextBlock Label;
+            public ComboBox Combo;
+        }
+        readonly List<CubeRow> cubeRows = new List<CubeRow>();
+
+        // Keys of the lists: "" = no project; "p:<id>" = personal project or folder; "t<team>:<id>" = team project or folder
+        static string CubeKey(string projectId, int? teamId) =>
+            projectId == null ? "" : teamId == null ? "p:" + projectId : "t" + teamId + ":" + projectId;
+
+        static (string ProjectId, int? TeamId) ParseCubeKey(string key)
+        {
+            int colon = key?.IndexOf(':') ?? -1;
+            if (string.IsNullOrEmpty(key) || colon < 0) return (null, null);
+            int? teamId = key[0] == 't' && int.TryParse(key.Substring(1, colon - 1), out int tid) ? tid : (int?)null;
+            return (key.Substring(colon + 1), teamId);
+        }
+
+        string CubeKeyOf(CubeFace map) =>
+            map == null || app.Store.FindIn(map.TeamId, map.ProjectId) == null ? "" : CubeKey(map.ProjectId, map.TeamId);
+
+        /// <summary>Cube card of the settings: switch, status, one project list per face, and for a folder face
+        /// the projects of the other faces inside that folder.</summary>
+        void RefreshCube()
+        {
+            var st = app.Store.Data.Settings;
+            cubeRefreshing = true;
+            try
+            {
+                CubeToggle.IsChecked = st.TimeularEnabled;
+                CubePanel.Visibility = st.TimeularEnabled ? Visibility.Visible : Visibility.Collapsed;
+                if (!st.TimeularEnabled) return;
+
+                // first level: projects and folders
+                var options = new List<(string Key, string Label)> { ("", Loc.T("CubeNone")) };
+                foreach (var p in app.Store.Ordered())
+                    options.Add((CubeKey(p.Id, null), p.IsFolder ? "📁 " + p.Name : app.Store.FullName(p)));
+                foreach (var t in app.Store.Teams.Where(t => app.Store.CanTrackIn(t.Id)))
+                    foreach (var p in app.Store.TeamOrdered(t))
+                        options.Add((CubeKey(p.Id, t.Id), t.Name + " · " + (p.IsFolder ? "📁 " + p.Name : app.Store.FullName(p))));
+
+                // folder faces and the projects of their folder
+                var folders = new Dictionary<int, (Project Folder, List<(string Key, string Label)> Options)>();
+                foreach (var map in st.TimeularFaces)
+                {
+                    var f = app.Store.FindIn(map.TeamId, map.ProjectId);
+                    if (f == null || !f.IsFolder || map.Face < 1 || map.Face > 8) continue;
+                    var inner = new List<(string Key, string Label)> { ("", Loc.T("CubeNone")) };
+                    foreach (var p in app.Store.ChildrenIn(map.TeamId, f.Id).Where(p => !p.IsFolder))
+                        inner.Add((CubeKey(p.Id, map.TeamId), p.Name));
+                    folders[map.Face] = (f, inner);
+                }
+
+                var sig = Loc.Lang + "\u0002" + string.Join("\u0001", options.Select(o => o.Key + "=" + o.Label)) + "\u0002"
+                          + string.Join("\u0002", folders.OrderBy(x => x.Key).Select(x =>
+                                x.Key + ":" + x.Value.Folder.Name + "=" + string.Join("\u0001", x.Value.Options.Select(o => o.Key + "=" + o.Label))));
+                if (sig != cubeOptionsSig)
+                {
+                    cubeOptionsSig = sig;
+                    CubeFacesPanel.Children.Clear();
+                    cubeRows.Clear();
+                    for (int f = 1; f <= 8; f++)
+                    {
+                        AddCubeRow(CubeFacesPanel, f, null, options, 340);
+                        if (!folders.TryGetValue(f, out var fo)) continue;
+                        var box = new StackPanel { Margin = new Thickness(28, 2, 0, 10) };
+                        box.Children.Add(new TextBlock
+                        {
+                            Text = Loc.F("CubeInsideFmt", fo.Folder.Name),
+                            Style = (Style)FindResource("Caption"),
+                            Margin = new Thickness(0, 0, 0, 6),
+                        });
+                        for (int g = 1; g <= 8; g++)
+                            if (g != f) AddCubeRow(box, g, f, fo.Options, 312);
+                        CubeFacesPanel.Children.Add(box);
+                    }
+                }
+
+                foreach (var row in cubeRows)
+                {
+                    CubeFace map;
+                    if (row.FolderFace == null) map = st.TimeularFaces.FirstOrDefault(x => x.Face == row.Face);
+                    else map = st.TimeularFaces.FirstOrDefault(x => x.Face == row.FolderFace)?.Inside?.FirstOrDefault(x => x.Face == row.Face);
+                    var key = CubeKeyOf(map);
+                    row.Combo.SelectedItem = row.Combo.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == key)
+                                             ?? row.Combo.Items[0];
+                }
+            }
+            finally
+            {
+                cubeRefreshing = false;
+            }
+            RefreshCubeStatus();
+        }
+
+        void AddCubeRow(Panel parent, int face, int? folderFace, List<(string Key, string Label)> options, double width)
+        {
+            var dock = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+            var combo = new ComboBox { Width = width, VerticalAlignment = VerticalAlignment.Center };
+            foreach (var o in options) combo.Items.Add(new ComboBoxItem { Content = o.Label, Tag = o.Key });
+            var row = new CubeRow { Face = face, FolderFace = folderFace, Combo = combo };
+            combo.Tag = row;
+            combo.SelectionChanged += CubeFace_SelectionChanged;
+            DockPanel.SetDock(combo, Dock.Right);
+            row.Label = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+            dock.Children.Add(combo);
+            dock.Children.Add(row.Label);
+            parent.Children.Add(dock);
+            cubeRows.Add(row);
+        }
+
+        /// <summary>Status line of the cube and the face on top, highlighted.</summary>
+        void RefreshCubeStatus()
+        {
+            if (CubePanel.Visibility != Visibility.Visible) return;
+            int? top = app.CubeTopFace, inFolder = app.CubeFolderFace;
+            var status = Loc.T(cubeConnected == true ? "CubeConnected" : "CubeSearching");
+            if (cubeConnected != true) status += " · " + Loc.T("CubeSearchHint");
+            else if (top == 0) status += " · " + Loc.T("CubeOnDock");
+            CubeStatusText.Text = status;
+            // While the faces are being set (this page in front), flips do not enter folders: the face on top is then
+            // highlighted in every list, the first level and each folder. Otherwise only where the cube really is.
+            bool setup = CubeSetupActive;
+            foreach (var row in cubeRows)
+            {
+                bool up = cubeConnected == true && top == row.Face
+                          && (setup || (row.FolderFace == null ? inFolder == null || inFolder == row.Face : inFolder == row.FolderFace));
+                row.Label.Text = Loc.F("CubeFaceFmt", row.Face) + (up ? "   ▲ " + Loc.T("CubeOnTop") : "");
+                row.Label.FontWeight = up ? FontWeights.SemiBold : FontWeights.Normal;
+                if (up) row.Label.Foreground = GreenBrush; else row.Label.ClearValue(TextBlock.ForegroundProperty);
+            }
+        }
+
+        /// <summary>The cube was flipped (or read again).</summary>
+        public void CubeFaceChanged() => RefreshCubeStatus();
+
+        // the highlight depends on whether the settings are in front (CubeSetupActive)
+        protected override void OnActivated(EventArgs e)
+        {
+            base.OnActivated(e);
+            RefreshCubeStatus();
+        }
+
+        protected override void OnDeactivated(EventArgs e)
+        {
+            base.OnDeactivated(e);
+            RefreshCubeStatus();
+        }
+
+        void CubeToggle_Changed(object sender, RoutedEventArgs e)
+        {
+            if (cubeRefreshing || app?.Store == null) return;
+            app.SetCubeEnabled(CubeToggle.IsChecked == true);
+        }
+
+        void CubeForget_Click(object sender, RoutedEventArgs e) => app.ForgetCube();
+
+        void CubeFace_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (cubeRefreshing || app?.Store == null) return;
+            var combo = (ComboBox)sender;
+            var row = (CubeRow)combo.Tag;
+            var (projectId, teamId) = ParseCubeKey((combo.SelectedItem as ComboBoxItem)?.Tag as string);
+            if (row.FolderFace == null) app.SetCubeFace(row.Face, projectId, teamId);
+            else app.SetCubeFolderFace(row.FolderFace.Value, row.Face, projectId, teamId);
+            // a face may have become (or stopped being) a folder: its inner lines appear or go, once this event is over
+            Dispatcher.BeginInvoke(new Action(RefreshCube));
         }
 
         // ------------------------------------------------------------ account and sync
