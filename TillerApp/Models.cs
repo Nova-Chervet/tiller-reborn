@@ -295,6 +295,25 @@ namespace TillerApp
         public double? WidgetTop { get; set; }
         /// <summary>Look for new versions on GitHub at startup and every few hours.</summary>
         public bool CheckUpdates { get; set; } = true;
+
+        // Timeular cube (this PC only, not synced: the cube sits next to one computer)
+        /// <summary>Look for the cube over Bluetooth.</summary>
+        public bool TimeularEnabled { get; set; }
+        /// <summary>Bluetooth address of the cube, found by its name the first time (null = search again).</summary>
+        public ulong? TimeularAddress { get; set; }
+        /// <summary>Project of each face (1..8); a face without an entry has no project.</summary>
+        public List<CubeFace> TimeularFaces { get; set; } = new List<CubeFace>();
+    }
+
+    /// <summary>A face of the Timeular cube and the project it runs (TeamId: a team project). A face can also be a
+    /// folder: on it, the other faces run the folder's projects (Inside) until the cube goes back on its dock.</summary>
+    public class CubeFace
+    {
+        public int Face { get; set; }
+        public string ProjectId { get; set; }
+        public int? TeamId { get; set; }
+        /// <summary>Folder face: project of each other face while in the folder.</summary>
+        public List<CubeFace> Inside { get; set; }
     }
 
     public class StoreData

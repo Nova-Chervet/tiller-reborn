@@ -73,7 +73,7 @@
                 <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="14,0,0,0">
                     <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="Gray"
                              VerticalAlignment="Center" Margin="0,0,8,0"/>
-                    <TextBlock x:Name="StatusText" Style="{StaticResource Caption}" Width="180"/>
+                    <TextBlock x:Name="StatusText" Style="{StaticResource Caption}" Width="180" TextWrapping="Wrap"/>
                 </StackPanel>
 
                 <ListBox x:Name="NavList" SelectionChanged="Nav_SelectionChanged"
@@ -667,6 +667,33 @@
                                 <Slider x:Name="GraceSlider" Minimum="0" Maximum="60" TickFrequency="1"
                                         IsSnapToTickEnabled="True"
                                         ValueChanged="GraceSlider_ValueChanged"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Timeular cube (this PC only): switch, status, project of each face -->
+                        <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <DockPanel>
+                                    <ui:ToggleSwitch x:Name="CubeToggle" DockPanel.Dock="Right" VerticalAlignment="Center"
+                                                     Checked="CubeToggle_Changed" Unchecked="CubeToggle_Changed"/>
+                                    <StackPanel Margin="0,0,20,0">
+                                        <TextBlock Text="{Binding [CubeTitle], Source={x:Static local:Loc.Instance}}"
+                                                   FontSize="14" FontWeight="SemiBold"/>
+                                        <TextBlock Text="{Binding [CubeHint], Source={x:Static local:Loc.Instance}}"
+                                                   Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <StackPanel x:Name="CubePanel" Visibility="Collapsed" Margin="0,16,0,0">
+                                    <TextBlock x:Name="CubeStatusText" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                                    <TextBlock Text="{Binding [CubeAssignHint], Source={x:Static local:Loc.Instance}}"
+                                               Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                                    <TextBlock Text="{Binding [CubeFolderNote], Source={x:Static local:Loc.Instance}}"
+                                               Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,14"/>
+                                    <StackPanel x:Name="CubeFacesPanel"/>
+                                    <ui:Button Margin="0,8,0,0" Icon="{ui:SymbolIcon Dismiss24}"
+                                               Content="{Binding [CubeForget], Source={x:Static local:Loc.Instance}}"
+                                               Click="CubeForget_Click"/>
+                                </StackPanel>
                             </StackPanel>
                         </Border>
 

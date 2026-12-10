@@ -162,6 +162,12 @@ is RGB, but its colour is not controllable with the known commands. Contribution
 On plug-in the device enumerates briefly, disconnects, then reconnects, which suggests a bootloader;
 it does not show up under VID `0x16D0`.
 
+## Timeular cube (beta)
+
+Tiller Reborn can also use a Timeular tracker (the 8-sided cube, now sold by EARLY) over Bluetooth, without an account or subscription: Settings > Timeular cube, switch it on, flip the cube and choose a project for each face. The dock pauses. Tested on the original ZEI (Kickstarter); the current Tracker most likely uses the same protocol. Not affiliated with Timeular or EARLY.
+
+Protocol: service `c7e70010-c847-11e6-8175-8c89a55d403c`, characteristic `c7e70012-…` (read + indicate), one byte: `0` = on the dock, `1`–`8` = face on top. The cube drops the connection now and then; the app reconnects and reads the face again.
+
 ## Reverse-engineering tools (`tools/`)
 
 Python 3, `pip install hidapi` (the comments and prompts are in French).
@@ -172,6 +178,7 @@ Python 3, `pip install hidapi` (the comments and prompts are in French).
 - `tiller_led_explore.py`: interactive console (send raw bytes, sweep one byte)
 - `tiller_log.csv`: reference capture (one full turn left, one full turn right)
 - `tiller_led_found.csv`: the LED command discovery
+- `timeular_sniff.py`: Timeular cube (ZEI / Tracker) BLE explorer: scans, lists every service and characteristic, reads what is readable, subscribes to every notification, keyboard markers for the top face, CSV log (`pip install bleak`; work in progress)
 - `make_icon.py`: generates the app icons in `TillerApp/Assets/` (`pip install pillow numpy`)
 
 ## Credits
