@@ -165,6 +165,8 @@ namespace TillerApp
             var p = FindIn(teamId, projectId);
             if (t == null || t.ReadOnly || p == null || p.IsFolder) return null;
             if (Running != null) Stop();
+            var resumed = Resume(projectId, teamId);
+            if (resumed != null) return resumed;
             var e = new TimeEntry
             {
                 Id = Guid.NewGuid().ToString("N"), ProjectId = projectId, Start = WholeSecond(DateTime.Now),

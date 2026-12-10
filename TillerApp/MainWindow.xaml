@@ -655,8 +655,18 @@
                                     <TextBlock Text="{Binding [SetMinEntryTitle], Source={x:Static local:Loc.Instance}}"/>
                                 </DockPanel>
                                 <Slider x:Name="MinEntrySlider" Minimum="0" Maximum="60" TickFrequency="1"
-                                        IsSnapToTickEnabled="True"
+                                        IsSnapToTickEnabled="True" Margin="0,0,0,18"
                                         ValueChanged="MinEntrySlider_ValueChanged"/>
+
+                                <DockPanel Margin="0,0,0,6">
+                                    <TextBlock x:Name="GraceValue" DockPanel.Dock="Right" FontWeight="SemiBold"/>
+                                    <TextBlock Text="{Binding [SetGraceTitle], Source={x:Static local:Loc.Instance}}"/>
+                                </DockPanel>
+                                <TextBlock Text="{Binding [SetGraceNote], Source={x:Static local:Loc.Instance}}"
+                                           Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                                <Slider x:Name="GraceSlider" Minimum="0" Maximum="60" TickFrequency="1"
+                                        IsSnapToTickEnabled="True"
+                                        ValueChanged="GraceSlider_ValueChanged"/>
                             </StackPanel>
                         </Border>
 

@@ -80,6 +80,7 @@ namespace TillerApp
         const string SettingsId = "__settings__";
         const string RotationId = "__set_rotation__";
         const string MinEntryId = "__set_minentry__";
+        const string GraceId = "__set_grace__";
         const string OpenAppId = "__open_app__";
         const string CloseId = "__close__";
         const string BackId = "__back__";
@@ -273,10 +274,11 @@ namespace TillerApp
                 return;
             }
             if (Store.Running != null) Store.Stop();
-            if (teamId == null) Store.Start(p.Id);
-            else Store.StartTeam(teamId.Value, p.Id);
+            var e = teamId == null ? Store.Start(p.Id) : Store.StartTeam(teamId.Value, p.Id);
             device.SetLed(true);
-            DialMessage("▶ " + p.Name, Loc.T("TimerStarted"));
+            DialMessage("▶ " + p.Name, e != null && Store.LastStartResumed
+                ? Loc.F("TimerResumedFmt", Fmt.Long(DateTime.Now - e.Start))
+                : Loc.T("TimerStarted"));
             RefreshAll();
         }
 
@@ -385,6 +387,14 @@ namespace TillerApp
         public void SetHideAmounts(bool hide)
         {
             if (Store.SetHideAmounts(hide)) RefreshAll();
+        }
+
+        /// <summary>Grace delay changed from the app window (this PC only, not synced).</summary>
+        public void SetGraceSeconds(int seconds)
+        {
+            if (!Store.SetGraceSeconds(seconds)) return;
+            Store.Save();
+            main.RefreshSettings();
         }
 
         /// <summary>Tap sensitivity changed from the app window.</summary>
@@ -539,6 +549,7 @@ namespace TillerApp
         {
             new DialItem { Id = RotationId, Name = Loc.T("SetRotation"), Hint = FormatSetting(RotationId, Store.Data.Settings.StepsPerTurn), Counted = false },
             new DialItem { Id = MinEntryId, Name = Loc.T("SetMinEntry"), Hint = FormatSetting(MinEntryId, Store.Data.Settings.MinEntrySeconds), Counted = false },
+            new DialItem { Id = GraceId, Name = Loc.T("SetGrace"), Hint = FormatSetting(GraceId, Store.Data.Settings.GraceSeconds), Counted = false },
             new DialItem { Id = OpenAppId, Name = Loc.T("OpenApp"), Hint = Loc.T("TapToOpenApp"), Counted = false },
             new DialItem { Id = CloseId, Name = Loc.T("Close"), Hint = Loc.T("TapToClose"), Hollow = true, Counted = false },
         };
@@ -553,9 +564,10 @@ namespace TillerApp
         {
             if (key == RotationId)
                 return Math.Clamp(v + dir, AppSettings.MinStepsPerTurn, AppSettings.MaxStepsPerTurn);
-            // minimum time: 1 s steps up to 10 s, then 5 s steps
+            // minimum time, grace delay: 1 s steps up to 10 s, then 5 s steps
             int step = dir > 0 ? (v < 10 ? 1 : 5) : (v <= 10 ? 1 : 5);
-            return Math.Clamp(v + dir * step, 0, AppSettings.MaxMinEntrySeconds);
+            int max = key == GraceId ? AppSettings.MaxGraceSeconds : AppSettings.MaxMinEntrySeconds;
+            return Math.Clamp(v + dir * step, 0, max);
         }
 
         void ShowRing(double seconds = 3)
@@ -568,11 +580,11 @@ namespace TillerApp
 
         void ShowEditor()
         {
-            bool rotation = editKey == RotationId;
+            bool rotation = editKey == RotationId, grace = editKey == GraceId;
             double fraction = rotation
                 ? (double)(editValue - AppSettings.MinStepsPerTurn) / (AppSettings.MaxStepsPerTurn - AppSettings.MinStepsPerTurn)
-                : (double)editValue / AppSettings.MaxMinEntrySeconds;
-            dial.ShowValue(Loc.T(rotation ? "SetRotationTitle" : "SetMinEntryTitle"),
+                : (double)editValue / (grace ? AppSettings.MaxGraceSeconds : AppSettings.MaxMinEntrySeconds);
+            dial.ShowValue(Loc.T(rotation ? "SetRotationTitle" : grace ? "SetGraceTitle" : "SetMinEntryTitle"),
                 FormatSetting(editKey, editValue), fraction, Loc.T("AdjustHint"));
         }
 
@@ -790,11 +802,11 @@ namespace TillerApp
                 case DialMode.SettingsMenu:
                 {
                     var item = dialItems[Math.Clamp(selIndex, 0, dialItems.Count - 1)];
-                    if (item.Id == RotationId || item.Id == MinEntryId)
+                    if (item.Id == RotationId || item.Id == MinEntryId || item.Id == GraceId)
                     {
                         editKey = item.Id;
-                        editValue = item.Id == RotationId
-                            ? Store.Data.Settings.StepsPerTurn
+                        editValue = item.Id == RotationId ? Store.Data.Settings.StepsPerTurn
+                            : item.Id == GraceId ? Store.Data.Settings.GraceSeconds
                             : Store.Data.Settings.MinEntrySeconds;
                         mode = DialMode.EditValue;
                         ShowEditor();
@@ -819,6 +831,7 @@ namespace TillerApp
                         Store.Data.Settings.StepsPerTurn = editValue;
                         device.SetStepsPerTurn(editValue);
                     }
+                    else if (editKey == GraceId) Store.SetGraceSeconds(editValue);
                     else if (Store.SetMinEntrySeconds(editValue))
                     {
                         ScheduleSync(); // the website uses the same value
@@ -826,7 +839,7 @@ namespace TillerApp
                     Store.Save();
                     main.RefreshSettings();
                     DialMessage(Loc.T("Saved"), Loc.F("SavedFmt",
-                        Loc.T(editKey == RotationId ? "SetRotation" : "SetMinEntry"),
+                        Loc.T(editKey == RotationId ? "SetRotation" : editKey == GraceId ? "SetGrace" : "SetMinEntry"),
                         FormatSetting(editKey, editValue)));
                     break;
                 }

@@ -266,6 +266,7 @@ namespace TillerApp
         public const int MinStepsPerTurn = 4, MaxStepsPerTurn = 20;
         public const int MaxMinEntrySeconds = 60;
         public const int MinTapMs = 40, MaxTapMs = 200;
+        public const int MaxGraceSeconds = 60;
 
         /// <summary>Rotation sensitivity: how many dial entries one full turn goes through.</summary>
         public int StepsPerTurn { get; set; } = 10;
@@ -274,6 +275,9 @@ namespace TillerApp
         /// <summary>Entries shorter than this are discarded when the timer stops (0 = keep all).
         /// Synced with the account: the website uses the same value.</summary>
         public int MinEntrySeconds { get; set; } = 5;
+        /// <summary>Grace delay: restarting the same project less than this many seconds after stopping it
+        /// resumes the stopped entry instead of making a new one (0 = off). This PC only, not synced.</summary>
+        public int GraceSeconds { get; set; } = 10;
         /// <summary>UTC time the synced settings (MinEntrySeconds, Currency, HideAmounts) were last changed
         /// (here or, through sync, elsewhere); null = never. The name stays for data.json written by older versions.</summary>
         public DateTime? MinEntryUpdated { get; set; }
@@ -357,6 +361,7 @@ namespace TillerApp
             var st = s.Data.Settings;
             st.StepsPerTurn = Math.Clamp(st.StepsPerTurn, AppSettings.MinStepsPerTurn, AppSettings.MaxStepsPerTurn);
             st.MinEntrySeconds = Math.Clamp(st.MinEntrySeconds, 0, AppSettings.MaxMinEntrySeconds);
+            st.GraceSeconds = Math.Clamp(st.GraceSeconds, 0, AppSettings.MaxGraceSeconds);
             if (!Money.IsCurrency(st.Currency)) st.Currency = Money.DefaultCurrency; // data from before rates existed
             if (!AppSettings.Themes.Contains(st.Theme)) st.Theme = "system"; // data from before the setting existed
             if (st.TapMinMs == 0) st.TapMinMs = new AppSettings().TapMinMs; // data from before the setting existed
@@ -592,6 +597,8 @@ namespace TillerApp
         {
             if (IsFolder(projectId)) return null; // folders have no time of their own
             if (Running != null) Stop();
+            var resumed = Resume(projectId, null);
+            if (resumed != null) return resumed;
             var e = new TimeEntry { Id = Guid.NewGuid().ToString("N"), ProjectId = projectId, Start = WholeSecond(DateTime.Now), Updated = Stamp() };
             Data.Entries.Add(e);
             Data.LastProjectId = projectId;
@@ -611,6 +618,75 @@ namespace TillerApp
             return true;
         }
 
+        // ------------------------------------------------------------ grace delay
+        // A brush on the Tiller (or a double tap read as a tap) stops the timer by mistake: restarting the same
+        // project within Settings.GraceSeconds carries on with the stopped entry instead of making a new line.
+
+        /// <summary>The last entry stopped on this PC, while its grace delay may still run (not saved: an app restart ends it).</summary>
+        class StoppedEntry
+        {
+            public string Id, ProjectId, Note;
+            public int? TeamId;
+            public DateTime Start, End;
+            public bool Discarded;
+            public DateTime At; // when it was stopped (DateTime.Now, not cut to the second)
+        }
+        StoppedEntry lastStopped;
+
+        /// <summary>True when the last Start / StartTeam resumed the entry just stopped (grace delay) instead of a new one.</summary>
+        public bool LastStartResumed { get; private set; }
+
+        /// <summary>Within the grace delay after stopping this project (and nothing else started since):
+        /// reopens the stopped entry, or, if it was discarded as too short, starts again from its start.
+        /// Returns the running entry, or null for a normal start. Saves and commits when it resumes.</summary>
+        TimeEntry Resume(string projectId, int? teamId)
+        {
+            var ls = lastStopped;
+            lastStopped = null; // whatever happens now, a start ends the grace delay
+            LastStartResumed = false;
+            int grace = Data.Settings.GraceSeconds;
+            if (ls == null || grace <= 0 || ls.ProjectId != projectId || ls.TeamId != teamId) return null;
+            if ((DateTime.Now - ls.At).TotalSeconds > grace) return null;
+            if (Running != null) return null;
+            TimeEntry e;
+            if (ls.Discarded)
+            {
+                // buried as too short: same start again, under a new id (the old one is a tombstone now)
+                var list = teamId == null ? Data.Entries : Team(teamId)?.Entries;
+                if (list == null) return null;
+                e = new TimeEntry { Id = Guid.NewGuid().ToString("N"), ProjectId = projectId, Start = ls.Start, Note = ls.Note, TeamId = teamId };
+                list.Add(e);
+            }
+            else
+            {
+                e = FindEntry(ls.Id);
+                // edited or deleted meanwhile (here or elsewhere): leave it alone
+                if (e == null || e.End != ls.End || e.ProjectId != projectId) return null;
+                e.End = null;
+            }
+            // nothing may have been tracked after it meanwhile (another device, the website)
+            if (AllMine.Any(o => o != e && o.Start >= ls.End))
+            {
+                if (ls.Discarded) ListOf(e)?.Remove(e); else e.End = ls.End;
+                return null;
+            }
+            e.Updated = Stamp();
+            Data.LastProjectId = projectId;
+            Data.LastTeamId = teamId;
+            LastStartResumed = true;
+            Commit();
+            return e;
+        }
+
+        /// <summary>Changes the grace delay (clamped). Returns false if it is unchanged. Does not save.</summary>
+        public bool SetGraceSeconds(int seconds)
+        {
+            seconds = Math.Clamp(seconds, 0, AppSettings.MaxGraceSeconds);
+            if (seconds == Data.Settings.GraceSeconds) return false;
+            Data.Settings.GraceSeconds = seconds;
+            return true;
+        }
+
         public TimeEntry Stop() => Stop(out _);
 
         /// <summary>Stops the running entry. If it lasted less than Settings.MinEntrySeconds it is deleted and discarded = true.</summary>
@@ -627,6 +703,11 @@ namespace TillerApp
                 ListOf(r)?.Remove(r);
                 discarded = true;
             }
+            lastStopped = new StoppedEntry
+            {
+                Id = r.Id, ProjectId = r.ProjectId, TeamId = r.TeamId, Note = r.Note,
+                Start = r.Start, End = r.End.Value, Discarded = discarded, At = DateTime.Now,
+            };
             Commit();
             return r;
         }
@@ -674,6 +755,7 @@ namespace TillerApp
             e.End = end;
             e.Note = note;
             e.Updated = Stamp();
+            if (lastStopped?.Id == e.Id) lastStopped = null; // edited by hand: no grace resume on top of it
             Commit();
             return null;
         }
@@ -684,6 +766,7 @@ namespace TillerApp
             if (e == null || !CanTrackIn(e.TeamId)) return;
             Bury(e);
             ListOf(e)?.Remove(e);
+            if (lastStopped?.Id == e.Id) lastStopped = null;
             Commit();
         }
 

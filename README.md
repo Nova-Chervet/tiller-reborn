@@ -41,7 +41,7 @@ Windows 10/11 desktop app, C# / .NET 10, WPF with [WPF-UI](https://github.com/le
 - **Statistics**: today / this week / this month / daily average / top project, time per project,
   time per day of the week (do you really work more on Thursdays?), and a day-by-day or month-by-month
   history, over 7 days, 30 days, 12 months or all time. Charts are coloured by project (or folder).
-- **Settings**: language (English, French, German, Italian, Spanish, Russian), Tiller sensitivity, minimum entry length, start with Windows.
+- **Settings**: language (English, French, German, Italian, Spanish, Russian), Tiller sensitivity, minimum entry length, grace delay (restart the same project within a few seconds of stopping it and the timer carries on, without a new entry — handy when a brush on the Tiller stops it by mistake), start with Windows.
 - **Updates**: the app checks GitHub for a new release at startup and every 6 hours, shows a notification,
   and updates itself in one click (download, SHA-256 check, restart; a running timer keeps running).
   Automatic checks can be turned off in Settings.
@@ -51,8 +51,8 @@ Windows 10/11 desktop app, C# / .NET 10, WPF with [WPF-UI](https://github.com/le
 - **Double tap** a project or a folder for quick insights, like the original app: time on it today and
   this week against your total, a timeline of the day, a bar per day and its share of your week.
   With the dial closed, a double tap shows them for the current project. Any gesture goes back.
-- **⚙ Settings** in the dial: adjust rotation sensitivity and the minimum entry length
-  (shorter entries are discarded) with the Tiller itself, or open the app window.
+- **⚙ Settings** in the dial: adjust rotation sensitivity, the minimum entry length
+  (shorter entries are discarded) and the grace delay with the Tiller itself, or open the app window.
 - **Teams** (signed in, Team plan on the website): the team's projects appear on the Timer page, in a
   group of their own, and behind a single **Team** entry on the dial, so they never mix with your
   personal ones. There is still one timer: starting a team project stops a personal one and back.

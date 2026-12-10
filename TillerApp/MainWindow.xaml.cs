@@ -801,6 +801,8 @@ namespace TillerApp
             TapValue.Text = Loc.F("MsFmt", st.TapMinMs);
             RotationValue.Text = Loc.F("PerTurnFmt", st.StepsPerTurn);
             MinEntryValue.Text = st.MinEntrySeconds == 0 ? Loc.T("Off") : Loc.F("SecondsFmt", st.MinEntrySeconds);
+            GraceSlider.Value = st.GraceSeconds;
+            GraceValue.Text = st.GraceSeconds == 0 ? Loc.T("Off") : Loc.F("SecondsFmt", st.GraceSeconds);
             CurrencyBox.Items.Clear();
             foreach (var c in Money.Currencies.Contains(st.Currency) ? Money.Currencies : Money.Currencies.Append(st.Currency))
                 CurrencyBox.Items.Add(new ComboBoxItem { Content = c, Tag = c });
@@ -1025,6 +1027,12 @@ namespace TillerApp
         {
             if (refreshing || app?.Store == null) return;
             app.UpdateSettings(app.Store.Data.Settings.StepsPerTurn, (int)MinEntrySlider.Value);
+        }
+
+        void GraceSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (refreshing || app?.Store == null) return;
+            app.SetGraceSeconds((int)GraceSlider.Value);
         }
 
         void WidgetToggle_Changed(object sender, RoutedEventArgs e)
