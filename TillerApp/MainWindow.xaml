@@ -670,6 +670,23 @@
                             </StackPanel>
                         </Border>
 
+                        <!-- away detection (synced with the account): minutes without keyboard / mouse, 0 = off -->
+                        <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="{Binding [AwaySettingTitle], Source={x:Static local:Loc.Instance}}"
+                                           FontSize="14" FontWeight="SemiBold"/>
+                                <TextBlock Text="{Binding [AwaySettingHint], Source={x:Static local:Loc.Instance}}"
+                                           Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,2,0,12"/>
+                                <DockPanel Margin="0,0,0,6">
+                                    <TextBlock x:Name="IdleValue" DockPanel.Dock="Right" FontWeight="SemiBold"/>
+                                    <TextBlock Text="{Binding [AwaySettingAfter], Source={x:Static local:Loc.Instance}}"/>
+                                </DockPanel>
+                                <Slider x:Name="IdleSlider" Minimum="0" Maximum="120" TickFrequency="5"
+                                        IsSnapToTickEnabled="True"
+                                        ValueChanged="IdleSlider_ValueChanged"/>
+                            </StackPanel>
+                        </Border>
+
                         <!-- Timeular cube (this PC only): switch, status, project of each face -->
                         <Border Style="{StaticResource Card}" Margin="0,0,0,12">
                             <StackPanel>

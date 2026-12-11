@@ -267,6 +267,7 @@ namespace TillerApp
         public const int MaxMinEntrySeconds = 60;
         public const int MinTapMs = 40, MaxTapMs = 200;
         public const int MaxGraceSeconds = 60;
+        public const int MaxIdleMinutes = 120;
 
         /// <summary>Rotation sensitivity: how many dial entries one full turn goes through.</summary>
         public int StepsPerTurn { get; set; } = 10;
@@ -278,6 +279,9 @@ namespace TillerApp
         /// <summary>Grace delay: restarting the same project less than this many seconds after stopping it
         /// resumes the stopped entry instead of making a new one (0 = off). This PC only, not synced.</summary>
         public int GraceSeconds { get; set; } = 10;
+        /// <summary>Away detection: while a timer runs, this many minutes without keyboard or mouse (or a locked /
+        /// sleeping PC) make the app ask, on return, what to do with that time (0 = off). Synced with the account.</summary>
+        public int IdleMinutes { get; set; } = 10;
         /// <summary>UTC time the synced settings (MinEntrySeconds, Currency, HideAmounts) were last changed
         /// (here or, through sync, elsewhere); null = never. The name stays for data.json written by older versions.</summary>
         public DateTime? MinEntryUpdated { get; set; }
@@ -381,6 +385,7 @@ namespace TillerApp
             st.StepsPerTurn = Math.Clamp(st.StepsPerTurn, AppSettings.MinStepsPerTurn, AppSettings.MaxStepsPerTurn);
             st.MinEntrySeconds = Math.Clamp(st.MinEntrySeconds, 0, AppSettings.MaxMinEntrySeconds);
             st.GraceSeconds = Math.Clamp(st.GraceSeconds, 0, AppSettings.MaxGraceSeconds);
+            st.IdleMinutes = Math.Clamp(st.IdleMinutes, 0, AppSettings.MaxIdleMinutes);
             if (!Money.IsCurrency(st.Currency)) st.Currency = Money.DefaultCurrency; // data from before rates existed
             if (!AppSettings.Themes.Contains(st.Theme)) st.Theme = "system"; // data from before the setting existed
             if (st.TapMinMs == 0) st.TapMinMs = new AppSettings().TapMinMs; // data from before the setting existed
@@ -938,6 +943,52 @@ namespace TillerApp
                 Data.Settings.Currency = code;
                 Data.Settings.MinEntryUpdated = Stamp();
             });
+            Commit();
+            return true;
+        }
+
+        /// <summary>Changes the away detection delay in minutes (synced setting, clamped). Returns false if unchanged.
+        /// Saves; the caller schedules a sync.</summary>
+        public bool SetIdleMinutes(int minutes)
+        {
+            minutes = Math.Clamp(minutes, 0, AppSettings.MaxIdleMinutes);
+            if (minutes == Data.Settings.IdleMinutes) return false;
+            Data.Settings.IdleMinutes = minutes;
+            Data.Settings.MinEntryUpdated = Stamp();
+            Save();
+            return true;
+        }
+
+        /// <summary>Takes the time away out of the running entry: it ends at <paramref name="awayFrom"/>; with
+        /// <paramref name="resumeAt"/>, a new entry on the same project (same comment) starts then, else the timer stays
+        /// stopped. Nothing happens if that entry is no longer the running one (stopped elsewhere meanwhile) or its
+        /// team is read-only. An entry left shorter than the minimum length is deleted, like on a normal stop.
+        /// Saves and raises DataChanged.</summary>
+        public bool RemoveAway(string entryId, DateTime awayFrom, DateTime? resumeAt)
+        {
+            var r = Running;
+            if (r == null || r.Id != entryId || !CanTrackIn(r.TeamId)) return false;
+            var list = ListOf(r);
+            if (list == null) return false;
+            awayFrom = WholeSecond(awayFrom);
+            if (awayFrom < r.Start) awayFrom = r.Start;
+            if (awayFrom > DateTime.Now) return false;
+            r.End = awayFrom;
+            r.Updated = Stamp();
+            if ((r.End.Value - r.Start).TotalSeconds < Data.Settings.MinEntrySeconds)
+            {
+                Bury(r);
+                list.Remove(r);
+            }
+            if (resumeAt != null)
+            {
+                list.Add(new TimeEntry
+                {
+                    Id = Guid.NewGuid().ToString("N"), ProjectId = r.ProjectId, TeamId = r.TeamId, Note = r.Note,
+                    Start = WholeSecond(resumeAt.Value < awayFrom ? awayFrom : resumeAt.Value), Updated = Stamp(),
+                });
+            }
+            lastStopped = null; // the grace delay is for a stop by mistake, not for this
             Commit();
             return true;
         }

@@ -41,7 +41,10 @@ Windows 10/11 desktop app, C# / .NET 10, WPF with [WPF-UI](https://github.com/le
 - **Statistics**: today / this week / this month / daily average / top project, time per project,
   time per day of the week (do you really work more on Thursdays?), and a day-by-day or month-by-month
   history, over 7 days, 30 days, 12 months or all time. Charts are coloured by project (or folder).
-- **Settings**: language (English, French, German, Italian, Spanish, Russian), Tiller sensitivity, minimum entry length, grace delay (restart the same project within a few seconds of stopping it and the timer carries on, without a new entry — handy when a brush on the Tiller stops it by mistake), start with Windows.
+- **Settings**: language (English, French, German, Italian, Spanish, Russian), Tiller sensitivity, minimum entry length, grace delay (restart the same project within a few seconds of stopping it and the timer carries on, without a new entry — handy when a brush on the Tiller stops it by mistake), away detection, start with Windows.
+- **Away detection**: while a timer runs, no keyboard or mouse for a while (10 minutes by default, 0 = off), or a
+  locked or sleeping PC, counts as time away. Back at the PC, the app asks: keep that time, remove it and carry on,
+  or remove it and stop. The delay is shared with your account (also adjustable on the website).
 - **Updates**: the app checks GitHub for a new release at startup and every 6 hours, shows a notification,
   and updates itself in one click (download, SHA-256 check, restart; a running timer keeps running).
   Automatic checks can be turned off in Settings.

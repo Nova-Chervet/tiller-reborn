@@ -204,6 +204,7 @@ namespace TillerApp
             tick = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             tick.Tick += (s, a) => Tick();
             tick.Start();
+            StartAwayWatch(); // away detection (App.Away.cs)
 
             // Updates: first check shortly after startup, then every 6 hours
             var firstCheck = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
@@ -237,6 +238,7 @@ namespace TillerApp
 
         protected override void OnExit(ExitEventArgs e)
         {
+            StopAwayWatch();
             device?.Dispose();
             cube?.Dispose();
             if (tray != null) { tray.Visible = false; tray.Dispose(); }
@@ -334,6 +336,13 @@ namespace TillerApp
             Store.Save();
             if (minEntryChanged) ScheduleSync(); // the website uses the same value
             device.SetStepsPerTurn(st.StepsPerTurn);
+            main.RefreshSettings();
+        }
+
+        /// <summary>Away detection delay chosen in the settings (synced with the account).</summary>
+        public void SetIdleMinutes(int minutes)
+        {
+            if (Store.SetIdleMinutes(minutes)) ScheduleSync();
             main.RefreshSettings();
         }
 

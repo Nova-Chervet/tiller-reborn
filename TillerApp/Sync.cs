@@ -64,6 +64,8 @@ namespace TillerApp
         /// <summary>Default currency of the projects; null from a server older than the rates.</summary>
         public string Currency { get; set; }
         public bool? HideAmounts { get; set; }
+        /// <summary>Away detection delay in minutes (0 = off); null from a server older than the setting.</summary>
+        public int? IdleMinutes { get; set; }
         public string Updated { get; set; }
     }
 
@@ -313,6 +315,7 @@ namespace TillerApp
                     MinEntrySeconds = Data.Settings.MinEntrySeconds,
                     Currency = Data.Settings.Currency,
                     HideAmounts = Data.Settings.HideAmounts,
+                    IdleMinutes = Data.Settings.IdleMinutes,
                     Updated = SyncClient.ToWire(Data.Settings.MinEntryUpdated),
                 };
             int count = 0;
@@ -438,6 +441,7 @@ namespace TillerApp
             st.MinEntrySeconds = Math.Clamp(rs.MinEntrySeconds, 0, AppSettings.MaxMinEntrySeconds);
             if (Money.IsCurrency(rs.Currency)) st.Currency = rs.Currency; // null: server older than the rates
             if (rs.HideAmounts != null) st.HideAmounts = rs.HideAmounts.Value;
+            if (rs.IdleMinutes != null) st.IdleMinutes = Math.Clamp(rs.IdleMinutes.Value, 0, AppSettings.MaxIdleMinutes);
             st.MinEntryUpdated = updated;
         }
 

@@ -827,6 +827,8 @@ namespace TillerApp
             MinEntryValue.Text = st.MinEntrySeconds == 0 ? Loc.T("Off") : Loc.F("SecondsFmt", st.MinEntrySeconds);
             GraceSlider.Value = st.GraceSeconds;
             GraceValue.Text = st.GraceSeconds == 0 ? Loc.T("Off") : Loc.F("SecondsFmt", st.GraceSeconds);
+            IdleSlider.Value = st.IdleMinutes;
+            IdleValue.Text = st.IdleMinutes == 0 ? Loc.T("Off") : Loc.F("MinutesFmt", st.IdleMinutes);
             CurrencyBox.Items.Clear();
             foreach (var c in Money.Currencies.Contains(st.Currency) ? Money.Currencies : Money.Currencies.Append(st.Currency))
                 CurrencyBox.Items.Add(new ComboBoxItem { Content = c, Tag = c });
@@ -1241,6 +1243,13 @@ namespace TillerApp
         {
             if (refreshing || app?.Store == null) return;
             app.SetGraceSeconds((int)GraceSlider.Value);
+        }
+
+        void IdleSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (refreshing || app?.Store == null) return;
+            // the label follows the slider at once; the value is saved (and synced) with it
+            app.SetIdleMinutes((int)IdleSlider.Value);
         }
 
         void WidgetToggle_Changed(object sender, RoutedEventArgs e)
